@@ -29,15 +29,64 @@ const FATMAN_SEED = [
   { category: 'Dessert', name: 'Brownie', price: 500, cost: 250, imageKey: 'dessert-brownie' },
 ];
 
-const toTillShape = (doc) => ({
-  id: String(doc._id),
-  c: doc.category,
-  n: doc.name,
-  p: Number(doc.price),
-  k: Number(doc.cost || 0),
-  i: doc.imageKey || '',
-  active: doc.active !== false,
-});
+/* FatMan deals (3 Dec 2026, from the posters). Sold at their own price; the till sends the
+   kitchen, the receipt and stock what is inside. Negative sortOrder puts Deals first.
+   Added to a FatMan menu that does not have them yet; an edited or switched-off deal is left alone. */
+const FATMAN_DEALS = [
+  {
+    category: 'Deals', name: 'Chicken Strips Deal', price: 1249, cost: 600, imageKey: 'deal-strips', sortOrder: -20,
+    parts: [
+      { category: 'Chicken', name: 'Chicken Strips, 4 pcs + fries', qty: 1 },
+      { category: 'Drinks', name: 'Soft Drink', qty: 2 },
+    ],
+  },
+  {
+    category: 'Deals', name: 'Meal Deal', price: 2999, cost: 1378, imageKey: 'deal-meal', sortOrder: -10,
+    parts: [
+      { category: 'Burgers', name: 'Oklahoma Smash Single', qty: 2 },
+      { category: 'Fries', name: 'Salted Fries', qty: 1, alt: ['Masala Fries', 'Peri Peri Fries'] },
+      { category: 'Drinks', name: 'Soft Drink', qty: 2 },
+    ],
+  },
+];
+
+const partsToTill = (parts) =>
+  (parts || []).map((p) => {
+    const out = { c: p.category, n: p.name, q: Number(p.qty) || 1 };
+    if (Array.isArray(p.alt) && p.alt.length) out.alt = p.alt.slice();
+    return out;
+  });
+
+/* Accepts the till's short keys (c, n, q) or the long ones (category, name, qty). */
+const partsFromPayload = (parts) => {
+  if (!Array.isArray(parts)) return undefined;
+  const clean = parts
+    .map((p) => ({
+      category: String(p?.category || p?.c || '').trim(),
+      name: String(p?.name || p?.n || '').trim(),
+      qty: Math.max(1, Math.floor(Number(p?.qty ?? p?.q ?? 1)) || 1),
+      alt: Array.isArray(p?.alt) ? p.alt.map((a) => String(a || '').trim()).filter(Boolean) : undefined,
+    }))
+    .filter((p) => p.category && p.name);
+  clean.forEach((p) => {
+    if (!p.alt || !p.alt.length) delete p.alt;
+  });
+  return clean;
+};
+
+const toTillShape = (doc) => {
+  const out = {
+    id: String(doc._id),
+    c: doc.category,
+    n: doc.name,
+    p: Number(doc.price),
+    k: Number(doc.cost || 0),
+    i: doc.imageKey || '',
+    active: doc.active !== false,
+  };
+  if (Array.isArray(doc.parts) && doc.parts.length) out.parts = partsToTill(doc.parts);
+  return out;
+};
 
 const normalizeOutlet = (outlet) => {
   const o = String(outlet || 'fatman')
@@ -69,7 +118,37 @@ const seedOutlet = async (outlet = 'fatman', { force = false } = {}) => {
     active: true,
   }));
   await MenuItem.insertMany(docs);
-  return { outlet: o, seeded: true, count: docs.length };
+  dealsEnsured.delete(o);
+  await ensureDeals(o);
+  return { outlet: o, seeded: true, count: await MenuItem.countDocuments({ outlet: o }) };
+};
+
+/* Inserts only the deals a menu is missing ($setOnInsert), once per outlet per server start. */
+const dealsEnsured = new Set();
+const ensureDeals = async (o) => {
+  if (o !== 'fatman' || dealsEnsured.has(o)) return;
+  await MenuItem.bulkWrite(
+    FATMAN_DEALS.map((d) => ({
+      updateOne: {
+        filter: { outlet: o, category: d.category, name: d.name },
+        update: {
+          $setOnInsert: {
+            outlet: o,
+            category: d.category,
+            name: d.name,
+            price: d.price,
+            cost: d.cost,
+            imageKey: d.imageKey,
+            sortOrder: d.sortOrder,
+            active: true,
+            parts: d.parts,
+          },
+        },
+        upsert: true,
+      },
+    }))
+  );
+  dealsEnsured.add(o);
 };
 
 const ensureSeeded = async (outlet = 'fatman') => {
@@ -78,6 +157,7 @@ const ensureSeeded = async (outlet = 'fatman') => {
   if (count === 0) {
     await seedOutlet(o);
   }
+  await ensureDeals(o);
   return o;
 };
 
@@ -100,19 +180,23 @@ const upsertItem = async (outlet, payload = {}) => {
   const price = Number(payload.price ?? payload.p);
   if (!Number.isFinite(price) || price < 0) throw new AppError('Invalid price', 400);
 
+  const set = {
+    price,
+    cost: Number(payload.cost ?? payload.k ?? 0) || 0,
+    imageKey: String(payload.imageKey || payload.i || '').trim(),
+    active: payload.active !== false,
+    sortOrder:
+      payload.sortOrder != null ? Number(payload.sortOrder) : undefined,
+  };
+  /* parts only change when sent: [] turns a deal back into a plain item */
+  const parts = partsFromPayload(payload.parts);
+  const update = { $set: set, $setOnInsert: { outlet: o, category, name } };
+  if (parts && parts.length) set.parts = parts;
+  else if (parts) update.$unset = { parts: 1 };
+
   const doc = await MenuItem.findOneAndUpdate(
     { outlet: o, category, name },
-    {
-      $set: {
-        price,
-        cost: Number(payload.cost ?? payload.k ?? 0) || 0,
-        imageKey: String(payload.imageKey || payload.i || '').trim(),
-        active: payload.active !== false,
-        sortOrder:
-          payload.sortOrder != null ? Number(payload.sortOrder) : undefined,
-      },
-      $setOnInsert: { outlet: o, category, name },
-    },
+    update,
     { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
   return toTillShape(doc);
@@ -131,6 +215,7 @@ const setActive = async (outlet, id, active) => {
 
 module.exports = {
   FATMAN_SEED,
+  FATMAN_DEALS,
   listMenu,
   seedOutlet,
   ensureSeeded,
