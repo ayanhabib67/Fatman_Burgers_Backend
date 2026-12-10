@@ -1,16 +1,56 @@
 name: Deploy Backend
 
+# CI: every push and pull request is checked (syntax, then the API must start against an empty
+# MongoDB and answer its health check). CD: a push to main deploys to the VPS only if the check passed.
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-backend
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # a newer push waits for a deploy in progress instead of cutting it off half way
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports: ['27017:27017']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Syntax check
+        run: for f in $(git ls-files 'src/*.js'); do node --check "$f"; done
+      - name: The API starts and answers
+        env:
+          PORT: '5055'
+          MONGODB_URI: mongodb://127.0.0.1:27017/fatman_ci
+          ADMS_EXTRA_PORTS: '18088'
+          ZK_PULL_ENABLED: 'false'
+        run: |
+          node src/server.js > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5055/api/v1/health | grep -q '"database":"connected"'; then
+              curl -fsS -X POST http://127.0.0.1:5055/api/v1/rpc/pos_ping -H 'Content-Type: application/json' -d '{}' | grep -q '"ok":true'
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The API did not start" >&2
+          cat server.log
+          exit 1
+
   deploy:
+    needs: check
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Deploy over SSH
