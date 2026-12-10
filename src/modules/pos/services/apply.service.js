@@ -29,13 +29,37 @@ const winsAgainst = (kind, incoming, current) => {
   return false;
 };
 
+/* A waiter's tablet (10 Dec 2026) may only ring orders to be paid at the till, in its waiter's
+   name, and change those while they are still unpaid. Anything else is refused: the till takes
+   the money and handles voids, refunds and everyone else's orders. */
+const waiterRefuses = (raw, current, staff) => {
+  if ((raw.payment || 'Unpaid') !== 'Unpaid') return 'paid';
+  if (raw.via !== 'waiter' || raw.adj || raw.remake) return 'shape';
+  if (!staff || raw.waiter !== staff) return 'not_yours';
+  if (current) {
+    const d = current.data || {};
+    if ((d.payment || 'Unpaid') !== 'Unpaid') return 'paid';
+    if (d.waiter !== staff) return 'not_yours';
+    if (Number(d.no) !== Number(raw.no)) return 'shape';
+  }
+  return '';
+};
+/* ...and may sign off their own shift, and nobody else's. */
+const waiterSignRefuses = (raw, current, staff) => {
+  if (!staff || raw.name !== staff) return 'not_yours';
+  if (current && (current.data || {}).name !== staff) return 'not_yours';
+  return '';
+};
+const WAITER_WRITES = ['orders', 'signoffs'];
+
 /**
  * Core LWW apply — Mongo rewrite of pos.apply (outlet-scoped).
- * Staff refuse/approve matrix will layer on later; base sync must work offline-first.
+ * Waiter tablets are held to waiterRefuses; the till and the owner write as before.
  */
-const applyChanges = async ({ changes, label, role, outlet }) => {
+const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
   const mine = [];
   const back = [];
+  const rejected = [];
   let skipped = 0;
   let seen = 0;
 
@@ -58,6 +82,10 @@ const applyChanges = async ({ changes, label, role, outlet }) => {
         skipped += 1;
         continue;
       }
+      if (role === 'waiter' && !WAITER_WRITES.includes(kind)) {
+        skipped += 1;
+        continue;
+      }
 
       const id = recordIdFor(kind, raw);
       const u = Number(raw.u || 0);
@@ -72,6 +100,11 @@ const applyChanges = async ({ changes, label, role, outlet }) => {
       }
 
       const current = await Record.findOne({ outlet, kind, id }).lean();
+      if (role === 'waiter' && (kind === 'orders' ? waiterRefuses(raw, current, staff) : waiterSignRefuses(raw, current, staff))) {
+        rejected.push(`${kind}:${id}`);
+        if (current) back.push(current.rev);
+        continue;
+      }
       const wins = winsAgainst(kind, raw, current);
 
       if (!wins) {
@@ -113,10 +146,12 @@ const applyChanges = async ({ changes, label, role, outlet }) => {
     }
   }
 
-  return { mine, back, skipped };
+  return { mine, back, skipped, rejected };
 };
 
 module.exports = {
   applyChanges,
   winsAgainst,
+  waiterRefuses,
+  waiterSignRefuses,
 };

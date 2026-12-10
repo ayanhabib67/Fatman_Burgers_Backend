@@ -84,6 +84,7 @@ const toTillShape = (doc) => {
     i: doc.imageKey || '',
     active: doc.active !== false,
   };
+  if (doc.imageUrl) out.img = doc.imageUrl;
   if (Array.isArray(doc.parts) && doc.parts.length) out.parts = partsToTill(doc.parts);
   return out;
 };

@@ -62,12 +62,16 @@ const getSeq = async (outlet) => {
   return Number(value || 0);
 };
 
+/* atomic: order numbers are also handed out by waiters.service nextOrderNo, outside the sync lock,
+   and a read-then-write here could set the counter back under one just given out */
 const bumpSeq = async (outlet, clientSeq) => {
-  const key = seqKey(outlet);
-  const current = await getSeq(outlet);
-  const next = Math.max(current, Number(clientSeq || 0));
-  await setSetting(key, next);
-  return next;
+  const n = Math.max(0, Math.floor(Number(clientSeq) || 0));
+  const row = await Setting.findOneAndUpdate(
+    { key: seqKey(outlet) },
+    { $max: { value: n } },
+    { upsert: true, returnDocument: 'after' }
+  ).lean();
+  return Number(row?.value || 0);
 };
 
 const getEpoch = async () => {

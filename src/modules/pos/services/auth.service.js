@@ -1,4 +1,6 @@
 const Device = require('../models/Device');
+const Record = require('../models/Record');
+const WaiterPin = require('../models/WaiterPin');
 const {
   ensureOutlet,
   getAuth,
@@ -73,7 +75,87 @@ const setPin = async ({ outlet, role, pin, signOut = false }) => {
   return `${shop} ${role} PIN saved`;
 };
 
+/* ---- waiter tablets (10 Dec 2026): a waiter signs in with their own PIN; the PIN says who it is ---- */
+const lockWait = (auth, role, now) => {
+  const fail = auth.fail?.[role] || {};
+  if (Number(fail.last || 0) < now - 86400000) return 0;
+  const until = Number(fail.until || 0);
+  return until > now ? Math.ceil((until - now) / 1000) : 0;
+};
+
+/* same steps as the Counter and Owner PINs: ten wrong tries lock it, longer each round */
+const noteFail = async (auth, outlet, role, now) => {
+  let fail = auth.fail?.[role] || {};
+  if (Number(fail.last || 0) < now - 86400000) fail = {};
+  let count = Number(fail.count || 0) + 1;
+  let rounds = Number(fail.rounds || 0);
+  let until = 0;
+  if (count >= 10) {
+    until = now + Math.min(1440, 15 * 2 ** Math.min(rounds, 7)) * 60000;
+    rounds += 1;
+    count = 0;
+  }
+  auth.fail = auth.fail || {};
+  auth.fail[role] = { count, rounds, until, last: now };
+  await saveAuth(outlet, auth);
+  return until > now ? Math.ceil((until - now) / 1000) : 0;
+};
+
+/* the people record the tills keep for this waiter, if it is still there */
+const livePerson = async (outlet, personId) => {
+  const rec = await Record.findOne({ outlet, kind: 'people', id: String(personId) }).select('data').lean();
+  const d = rec && rec.data;
+  if (!d || d.deleted === true || String(d.deleted || '') === 'true') return null;
+  if ((d.role || 'waiter') !== 'waiter') return null;
+  return d;
+};
+
+const waiterLogin = async (p, outlet) => {
+  const pin = String(p.pin || '');
+  if (!/^[0-9]{4}$/.test(pin)) return { ok: false, error: 'bad_pin' };
+  await ensureOutlet(outlet);
+  const auth = await getAuth(outlet);
+  const now = nowMs();
+  const wait = lockWait(auth, 'waiter', now);
+  if (wait > 0) return { ok: false, error: 'locked', wait };
+
+  const row = await WaiterPin.findOne({ outlet, pinHash: pinHash(auth.salt, 'waiter', pin), active: true }).lean();
+  const person = row ? await livePerson(outlet, row.personId) : null;
+  if (!row || !person) {
+    const w = await noteFail(auth, outlet, 'waiter', now);
+    return w > 0 ? { ok: false, error: 'locked', wait: w } : { ok: false, error: 'bad_pin' };
+  }
+
+  if (auth.fail?.waiter?.count) {
+    auth.fail.waiter = { count: 0, rounds: Number(auth.fail.waiter.rounds || 0), until: 0, last: Number(auth.fail.waiter.last || 0) };
+    await saveAuth(outlet, auth);
+  }
+  const name = String(person.name || row.name || 'Waiter').slice(0, 40);
+  const token = randomToken();
+  await Device.create({
+    tokenHash: sha(token),
+    role: 'waiter',
+    outlet,
+    staffId: String(row.personId),
+    staffName: name,
+    label: String(p.device?.label || 'waiter tablet').slice(0, 60),
+  });
+  return { ok: true, token, role: 'waiter', outlet, staff: { id: String(row.personId), name }, pv: auth.pv, v: 3 };
+};
+
+/* a waiter tablet locked: that sign-in ends here, so a lost tablet holds no live token */
+const logoutDevice = async (p = {}) => {
+  if (!p.token) return { ok: true };
+  await Device.updateOne({ tokenHash: sha(p.token), role: 'waiter' }, { $set: { revoked: true } });
+  return { ok: true };
+};
+
 const login = async (p = {}) => {
+  if (p.role === 'waiter') {
+    const shop = normalizeOutlet(p.outlet, 'fatman');
+    if (!isOutletOk(shop)) return { ok: false, error: 'bad_request' };
+    return waiterLogin(p, shop);
+  }
   const role = p.role === 'owner' ? 'owner' : 'barista';
   const outlet = normalizeOutlet(p.outlet, 'fatman');
   if (!isOutletOk(outlet)) {
@@ -255,6 +337,8 @@ const setPinFromOwner = async (p = {}) => {
 module.exports = {
   ping,
   login,
+  logoutDevice,
+  livePerson,
   setPin,
   setPinFromOwner,
   findActiveDevice,

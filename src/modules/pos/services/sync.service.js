@@ -2,7 +2,9 @@ const Record = require('../models/Record');
 const Device = require('../models/Device');
 const { applyChanges } = require('./apply.service');
 const { bumpSeq, getAuth, getEpoch } = require('./settings.service');
-const { findActiveDevice } = require('./auth.service');
+const { findActiveDevice, livePerson } = require('./auth.service');
+const WaiterPin = require('../models/WaiterPin');
+const { kitchenState, stationSeen } = require('./kitchen.service');
 const { withOutletLock } = require('../../../shared/utils/outletLock');
 
 const PULL_LIMIT = 400;
@@ -40,18 +42,31 @@ const buildPullQuery = ({ outlet, cursor, minDay, mine, back }) => {
   };
 };
 
+/* what a waiter's tablet reads: orders and what the menu needs, not the books */
+const WAITER_READS = ['orders', 'voided', 'people', 'outs', 'customItems', 'signoffs'];
+
 const sync = async (p = {}) => {
   const device = await findActiveDevice(p.token);
   if (!device) {
     return { ok: false, error: 'auth' };
   }
+  if (device.role === 'waiter') {
+    /* the owner took this waiter's PIN away, or the waiter is gone: the sign-in ends */
+    const pinOn = await WaiterPin.exists({ outlet: device.outlet, personId: device.staffId, active: true });
+    if (!pinOn || !(await livePerson(device.outlet, device.staffId))) {
+      await Device.updateOne({ _id: device._id }, { $set: { revoked: true } });
+      return { ok: false, error: 'auth' };
+    }
+  }
+  if (p.station === true && device.role !== 'waiter') await stationSeen(device.outlet);
 
   return withOutletLock(device.outlet, async () => {
-    const { mine, back, skipped } = await applyChanges({
+    const { mine, back, skipped, rejected } = await applyChanges({
       changes: p.changes || {},
-      label: device.label,
+      label: device.staffName ? `${device.label} (${device.staffName})` : device.label,
       role: device.role,
       outlet: device.outlet,
+      staff: device.staffName,
     });
 
     const seq = await bumpSeq(device.outlet, p.seq);
@@ -78,6 +93,7 @@ const sync = async (p = {}) => {
       mine,
       back,
     });
+    if (device.role === 'waiter') pullQuery.kind = { $in: WAITER_READS };
 
     const candidates = await Record.find(pullQuery)
       .sort({ rev: 1 })
@@ -133,7 +149,9 @@ const sync = async (p = {}) => {
       epoch: await getEpoch(),
       reset,
       skipped,
-      rejected: [],
+      rejected,
+      kitchen: await kitchenState(device.outlet),
+      staff: device.role === 'waiter' ? { id: device.staffId, name: device.staffName } : undefined,
       now: Date.now(),
     };
   });

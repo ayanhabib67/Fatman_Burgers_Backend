@@ -3,7 +3,10 @@ const mongoose = require('mongoose');
 const deviceSchema = new mongoose.Schema(
   {
     tokenHash: { type: String, required: true, unique: true },
-    role: { type: String, enum: ['barista', 'owner'], required: true },
+    role: { type: String, enum: ['barista', 'owner', 'waiter'], required: true },
+    /* a waiter tablet signs in as one waiter, with their own PIN: every order it sends carries that name */
+    staffId: { type: String, default: '' },
+    staffName: { type: String, default: '', maxlength: 40 },
     outlet: { type: String, required: true, index: true },
     label: { type: String, default: 'device', maxlength: 60 },
     revoked: { type: Boolean, default: false },

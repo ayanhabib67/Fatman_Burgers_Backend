@@ -1,6 +1,10 @@
 const asyncHandler = require('../../shared/utils/asyncHandler');
 const authService = require('./services/auth.service');
 const syncService = require('./services/sync.service');
+const historyService = require('./services/history.service');
+const dealsService = require('./services/deals.service');
+const waitersService = require('./services/waiters.service');
+const kitchenService = require('./services/kitchen.service');
 const menuService = require('./services/menu.service');
 const uploadService = require('./services/upload.service');
 
@@ -70,6 +74,26 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await authService.login(p || {}));
     case 'pos_sync':
       return rpcOk(res, await syncService.sync(p || {}));
+    case 'pos_history':
+      return rpcOk(res, await historyService.history(p || {}));
+    case 'pos_deals':
+      return rpcOk(res, await dealsService.listDeals(p || {}));
+    case 'pos_deal_save':
+      return rpcOk(res, await dealsService.saveDeal(p || {}));
+    case 'pos_deal_active':
+      return rpcOk(res, await dealsService.setDealActive(p || {}));
+    case 'pos_logout':
+      return rpcOk(res, await authService.logoutDevice(p || {}));
+    case 'pos_waiters':
+      return rpcOk(res, await waitersService.listWaiters(p || {}));
+    case 'pos_waiter_pin':
+      return rpcOk(res, await waitersService.setWaiterPin(p || {}));
+    case 'pos_order_no':
+      return rpcOk(res, await waitersService.nextOrderNo(p || {}));
+    case 'pos_kitchen_claim':
+      return rpcOk(res, await kitchenService.claim(p || {}));
+    case 'pos_kitchen_set':
+      return rpcOk(res, await kitchenService.setKitchen(p || {}));
     case 'pos_set_pin':
       return rpcOk(res, await authService.setPinFromOwner(p || {}));
     case 'pos_menu':
