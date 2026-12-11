@@ -20,6 +20,7 @@ const updateSettings = async (patch = {}) => {
     'shortStayMinutes',
     'punchDedupeSeconds',
     'checkoutConfirmMinutes',
+    'punchDirectionMode',
   ];
   const $set = {};
   for (const key of allowed) {

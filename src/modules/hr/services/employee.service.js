@@ -256,6 +256,17 @@ const createEmployee = async (actor, payload) => {
       summary: `Created ${displayName} (${employeeNumber})`,
     });
 
+    /* Punches the machine already sent under this machine ID now belong to this person:
+       ADMS uploads the machine's history, often before HR has added everyone. */
+    try {
+      const remapped = await require('./punch.service').remapUnmappedForPin(zkUserPin, employee._id);
+      if (remapped) {
+        await require('./attendanceEngine').processPendingPunches({ limit: Math.max(100, remapped * 2) });
+      }
+    } catch (remapErr) {
+      console.error('[hr] linking earlier punches failed', remapErr.message);
+    }
+
     return publicEmployee(
       await employee.populate(['department', 'shift']),
       settings
