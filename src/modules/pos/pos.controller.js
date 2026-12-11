@@ -7,6 +7,7 @@ const waitersService = require('./services/waiters.service');
 const kitchenService = require('./services/kitchen.service');
 const menuService = require('./services/menu.service');
 const uploadService = require('./services/upload.service');
+const gasService = require('./services/gas.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -94,6 +95,12 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await kitchenService.claim(p || {}));
     case 'pos_kitchen_set':
       return rpcOk(res, await kitchenService.setKitchen(p || {}));
+    case 'pos_gas_push':
+      return rpcOk(res, await gasService.push(p || {}));
+    case 'pos_gas_live':
+      return rpcOk(res, await gasService.live(p || {}));
+    case 'pos_gas_report':
+      return rpcOk(res, await gasService.report(p || {}));
     case 'pos_set_pin':
       return rpcOk(res, await authService.setPinFromOwner(p || {}));
     case 'pos_menu':
