@@ -124,12 +124,13 @@ const dedupePunches = (punches, dedupeSeconds) => {
   return out;
 };
 
-const pairSessions = (punches) => {
+const pairSessions = (punches, mode = 'machine') => {
   const sessions = [];
   let openIn = null;
   let inside = false;
   for (const p of punches) {
-    let dir = p.direction;
+    // 'order': the first punch of the day is the arrival, the next the leaving, and so on
+    let dir = mode === 'order' ? null : p.direction;
     if (!dir) dir = inside ? 'OUT' : 'IN';
     if (dir === 'IN') {
       if (!inside) {
@@ -200,7 +201,8 @@ const rebuildDay = async (employeeId, workDate, { force = false } = {}) => {
     }
 
     const duty = dutyWindowForEmployee(employee, workDate);
-    const crossesMidnight = duty.dutyEnd <= duty.dutyStart && !duty.offDay;
+    // A night duty crosses midnight on an off day too: someone who works it still leaves after midnight.
+    const crossesMidnight = duty.dutyEnd <= duty.dutyStart;
     const shiftStartUtc = localDateTimeToUtc(workDate, duty.dutyStart, tz);
     const shiftEndYmd = crossesMidnight ? addDaysYmd(workDate, 1) : workDate;
     const shiftEndUtc = localDateTimeToUtc(shiftEndYmd, duty.dutyEnd, tz);
@@ -221,7 +223,7 @@ const rebuildDay = async (employeeId, workDate, { force = false } = {}) => {
     }).sort({ eventTimeUtc: 1 });
 
     const clean = dedupePunches(punches, settings.punchDedupeSeconds || 60);
-    const sessions = pairSessions(clean);
+    const sessions = pairSessions(clean, settings.punchDirectionMode || 'order');
 
     // Confirm OUT only after 30 minutes with no return
     const confirmMs = (settings.checkoutConfirmMinutes || 30) * 60 * 1000;
@@ -508,10 +510,14 @@ const resolveWorkDateForPunch = (punch, employee, timezone) => {
   const local = toLocalDateString(new Date(punch.eventTimeUtc), timezone);
   const duty = dutyWindowForEmployee(employee, local);
   if (duty.type === 'night' || duty.dutyEnd <= duty.dutyStart) {
-    // if local time is before duty end and after midnight, belong to previous day
+    // After midnight a punch belongs to the night before until the night before's window closes
+    // (start + 18 h) or this day's early window opens (start - 3 h): the OUT often comes an hour
+    // or two after the duty end, e.g. 03:50 for a duty ending 02:00.
     const parts = toLocalParts(new Date(punch.eventTimeUtc), timezone);
     const mins = parts.hour * 60 + parts.minute;
-    if (mins < parseHm(duty.dutyEnd)) {
+    const startM = parseHm(duty.dutyStart);
+    const cutoff = Math.max(parseHm(duty.dutyEnd), Math.min(startM - 180, startM + 18 * 60 - 24 * 60));
+    if (mins < cutoff) {
       return addDaysYmd(local, -1);
     }
   }
