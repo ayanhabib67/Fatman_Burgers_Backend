@@ -52,6 +52,42 @@ const waiterSignRefuses = (raw, current, staff) => {
 };
 const WAITER_WRITES = ['orders', 'signoffs'];
 
+/* An order's `fp` (Foodpanda: token, status, times) belongs to the server: Foodpanda's webhooks
+   and the integration write it, devices only read it. A device's copy may be stale, so on a
+   device write the stored fp is kept, and a device cannot put an fp on an order of its own. */
+const SERVER_ROLES = ['integration'];
+const keepServerFields = (kind, raw, current, role) => {
+  if (kind !== 'orders' || SERVER_ROLES.includes(role)) return { raw, changed: false };
+  const stored = current?.data?.fp;
+  if (stored) {
+    if (JSON.stringify(raw.fp) === JSON.stringify(stored)) return { raw, changed: false };
+    return { raw: { ...raw, fp: stored }, changed: true };
+  }
+  if (raw.fp !== undefined) {
+    const copy = { ...raw };
+    delete copy.fp;
+    return { raw: copy, changed: true };
+  }
+  return { raw, changed: false };
+};
+
+/* Listeners told after an order is written (the Foodpanda module uses it to tell Foodpanda an
+   order is ready when the kitchen marks it served). Called after the write, never awaited, so a
+   slow listener cannot hold the outlet's lock. */
+const orderListeners = [];
+const onOrderWritten = (fn) => {
+  if (typeof fn === 'function') orderListeners.push(fn);
+};
+const tellOrderWritten = (event) => {
+  orderListeners.forEach((fn) => {
+    setImmediate(() => {
+      Promise.resolve()
+        .then(() => fn(event))
+        .catch((err) => console.error('[pos] order listener failed:', err?.message || err));
+    });
+  });
+};
+
 /**
  * Core LWW apply — Mongo rewrite of pos.apply (outlet-scoped).
  * Waiter tablets are held to waiterRefuses; the till and the owner write as before.
@@ -68,7 +104,8 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
   for (const kind of RECORD_KINDS) {
     const list = Array.isArray(payload[kind]) ? payload[kind] : [];
 
-    for (const raw of list) {
+    for (const sent of list) {
+      let raw = sent;
       seen += 1;
       if (seen > 600) break;
 
@@ -88,7 +125,7 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
       }
 
       const id = recordIdFor(kind, raw);
-      const u = Number(raw.u || 0);
+      let u = Number(raw.u || 0);
       const day = dayFor(kind, raw);
 
       if (kind === 'orders') {
@@ -110,6 +147,14 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
       if (!wins) {
         if (current) back.push(current.rev);
         continue;
+      }
+
+      const kept = keepServerFields(kind, raw, current, role);
+      raw = kept.raw;
+      if (kept.changed) {
+        /* a later stamp than the device's copy, so the device takes the stored one back */
+        u += 1;
+        raw = { ...raw, u };
       }
 
       const rev = await nextRev();
@@ -143,6 +188,11 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
       );
 
       mine.push(rev);
+      /* the device's copy differs from what was stored: send it the stored one */
+      if (kept.changed) back.push(rev);
+      if (kind === 'orders' || kind === 'voided') {
+        tellOrderWritten({ outlet, kind, id, role, label, before: current ? current.data : null, after: raw });
+      }
     }
   }
 
@@ -154,4 +204,6 @@ module.exports = {
   winsAgainst,
   waiterRefuses,
   waiterSignRefuses,
+  keepServerFields,
+  onOrderWritten,
 };

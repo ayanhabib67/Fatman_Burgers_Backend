@@ -6,6 +6,7 @@ const modules = [
   require('./health'),
   require('./auth'),
   require('./pos'),
+  require('./foodpanda'),
   require('./hr'),
 ];
 

@@ -13,6 +13,10 @@
     "test:hr": "node src/modules/hr/tests/slice1.test.js",
     "test:hr:slice2": "node src/modules/hr/tests/slice2.test.js",
     "test:hr:slice3": "node src/modules/hr/tests/slice3.test.js",
+    "test:foodpanda": "node src/modules/foodpanda/tests/lib.test.js && node --no-deprecation src/modules/foodpanda/tests/flow.test.js",
+    "test:foodpanda:lib": "node src/modules/foodpanda/tests/lib.test.js",
+    "test:foodpanda:flow": "node --no-deprecation src/modules/foodpanda/tests/flow.test.js",
+    "foodpanda:menu-codes": "node src/scripts/foodpanda-menu-codes.js",
     "zk:test": "node src/scripts/zk-test.js"
   },
   "keywords": [

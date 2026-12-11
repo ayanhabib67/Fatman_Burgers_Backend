@@ -8,6 +8,7 @@ const kitchenService = require('./services/kitchen.service');
 const menuService = require('./services/menu.service');
 const uploadService = require('./services/upload.service');
 const gasService = require('./services/gas.service');
+const foodpandaTill = require('../foodpanda/services/till.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -103,6 +104,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await gasService.report(p || {}));
     case 'pos_set_pin':
       return rpcOk(res, await authService.setPinFromOwner(p || {}));
+    case 'pos_fp':
+      return rpcOk(res, await foodpandaTill.handle(p || {}));
     case 'pos_menu':
       return rpcOk(res, {
         ok: true,

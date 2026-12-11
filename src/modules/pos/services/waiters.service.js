@@ -93,16 +93,21 @@ const setWaiterPin = async (p = {}) => {
 
 /* The next order number, handed out once. Two waiter tablets and the till ring at the same
    time, so a number taken on a device alone could come out twice on the kitchen's slips. */
-const nextOrderNo = async (p = {}) => {
-  const device = await findActiveDevice(p.token);
-  if (!device) return { ok: false, error: 'auth' };
-  const floor = Math.max(0, Math.floor(Number(p.seq) || 0));
+/* The outlet's next order number, atomically: also used for orders the server makes itself (Foodpanda). */
+const takeOrderNo = async (outlet, seq = 0) => {
+  const floor = Math.max(0, Math.floor(Number(seq) || 0));
   const row = await Setting.findOneAndUpdate(
-    { key: seqKey(device.outlet) },
+    { key: seqKey(outlet) },
     [{ $set: { value: { $add: [{ $max: [{ $ifNull: ['$value', 0] }, floor] }, 1] } } }],
     { upsert: true, returnDocument: 'after', updatePipeline: true }
   ).lean();
-  return { ok: true, no: Number(row.value) };
+  return Number(row.value);
 };
 
-module.exports = { listWaiters, setWaiterPin, nextOrderNo, peopleWaiters };
+const nextOrderNo = async (p = {}) => {
+  const device = await findActiveDevice(p.token);
+  if (!device) return { ok: false, error: 'auth' };
+  return { ok: true, no: await takeOrderNo(device.outlet, p.seq) };
+};
+
+module.exports = { listWaiters, setWaiterPin, nextOrderNo, takeOrderNo, peopleWaiters };

@@ -19,6 +19,13 @@ const startServer = async () => {
     }
     startAdmsExtraServers();
 
+    const { startFoodpandaWorker, stopFoodpandaWorker } = require('./modules/foodpanda/workers/foodpandaWorker');
+    if (config.foodpanda.enabled) {
+      startFoodpandaWorker({ intervalMs: 5000 });
+    } else {
+      console.log('[foodpanda] integration off (FOODPANDA_ENABLED is not true)');
+    }
+
     const server = app.listen(config.port, '0.0.0.0', () => {
       console.log(`Server running in ${config.env} mode on port ${config.port}`);
       const extra = (config.admsExtraPorts || []).join(', ');
@@ -36,6 +43,7 @@ const startServer = async () => {
       stopAttendanceWorker();
       stopZkPullWorker();
       stopAdmsExtraServers();
+      stopFoodpandaWorker();
       server.close(async () => {
         const mongoose = require('mongoose');
         await mongoose.connection.close();

@@ -8,6 +8,20 @@ const parsePorts = (raw, fallback) => {
   return list.length ? list : fallback;
 };
 
+const parseList = (raw, fallback = []) => {
+  const list = String(raw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length ? list : fallback;
+};
+
+const numberOr = (raw, fallback) => {
+  if (raw == null || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 const config = {
   env: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT) || 5000,
@@ -32,6 +46,35 @@ const config = {
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || '',
+
+  /* Foodpanda (Delivery Hero POS middleware), Direct flow. Off unless FOODPANDA_ENABLED=true.
+     Staging and production differ in API base, credentials and plugin secret. */
+  foodpanda: {
+    enabled: String(process.env.FOODPANDA_ENABLED || 'false').toLowerCase() === 'true',
+    apiBase: (process.env.FOODPANDA_API_BASE || 'https://integration-middleware.stg.restaurant-partners.com').replace(/\/+$/, ''),
+    username: process.env.FOODPANDA_USERNAME || '',
+    password: process.env.FOODPANDA_PASSWORD || '',
+    /* verifies the JWT Foodpanda sends with every request to us */
+    pluginSecret: process.env.FOODPANDA_PLUGIN_SECRET || '',
+    /* remoteId Foodpanda uses in our URLs = the outlet name on this POS */
+    outlets: parseList(process.env.FOODPANDA_OUTLETS, ['fatman']).map((o) => o.toLowerCase()),
+    /* empty = any IP (the JWT is still required) */
+    allowedIps: parseList(process.env.FOODPANDA_ALLOWED_IPS),
+    /* callback URLs in an order are only called on these hosts */
+    callbackHosts: parseList(process.env.FOODPANDA_CALLBACK_HOSTS, ['restaurant-partners.com']).map((h) => h.toLowerCase()),
+    autoAccept: String(process.env.FOODPANDA_AUTO_ACCEPT || 'false').toLowerCase() === 'true',
+    prepMinutes: numberOr(process.env.FOODPANDA_PREP_MINUTES, 20),
+    /* 'pos' prices lines at this POS's menu prices, like a cashier ringing it by hand; 'foodpanda' uses Foodpanda's */
+    priceSource: String(process.env.FOODPANDA_PRICE_SOURCE || 'pos').toLowerCase() === 'foodpanda' ? 'foodpanda' : 'pos',
+    /* same as the till's Cash rate, which a hand-rung Foodpanda order is priced at */
+    taxRate: numberOr(process.env.FOODPANDA_TAX_RATE, 15),
+    /* the till's DELIVERY_PKG: packaging cost added to COGS per item */
+    packagingCost: numberOr(process.env.FOODPANDA_PACKAGING_COST, 15),
+    accountName: process.env.FOODPANDA_ACCOUNT_NAME || 'Foodpanda',
+    timeZone: process.env.FOODPANDA_TIME_ZONE || 'Asia/Karachi',
+    /* the till's DAY_CUTOFF_HOUR: before this hour an order is the previous trading day's */
+    dayCutoffHour: numberOr(process.env.FOODPANDA_DAY_CUTOFF_HOUR, 4),
+  },
 };
 
 module.exports = config;
