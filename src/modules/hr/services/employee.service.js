@@ -10,6 +10,33 @@ const {
   probationEndDate,
 } = require('../utils/time');
 
+const DUPLICATE_LABELS = {
+  employeeNumber: 'This Employee ID',
+  zkUserPin: 'This machine ID',
+  workEmail: 'This email',
+};
+
+const duplicateError = (err) => {
+  const field = Object.keys(err.keyPattern || {})[0] || 'field';
+  return new AppError(`${DUPLICATE_LABELS[field] || field} is already used by someone else`, 409);
+};
+
+/** One name box or first/middle/last: either way we keep a display name and a first name. */
+const splitName = (payload) => {
+  const displayName =
+    String(payload.displayName || '').trim() ||
+    [payload.firstName, payload.middleName, payload.lastName]
+      .map((p) => String(p || '').trim())
+      .filter(Boolean)
+      .join(' ');
+  const parts = displayName.split(/\s+/).filter(Boolean);
+  const firstName = String(payload.firstName || '').trim() || parts[0] || '';
+  const lastName = String(payload.firstName || '').trim()
+    ? String(payload.lastName || '').trim()
+    : parts.slice(1).join(' ');
+  return { displayName, firstName, lastName };
+};
+
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const publicEmployee = (doc, settings) => {
@@ -78,7 +105,7 @@ const buildListFilter = ({
 const listEmployees = async (actor, query = {}) => {
   const settings = await getSettings();
   const page = Math.max(1, Number(query.page) || 1);
-  const limit = Math.min(50, Math.max(1, Number(query.limit) || 50));
+  const limit = Math.min(200, Math.max(1, Number(query.limit) || 50));
   const filter = buildListFilter({
     actor,
     q: query.q,
@@ -125,15 +152,15 @@ const createEmployee = async (actor, payload) => {
   assertAdmin(actor);
   const settings = await getSettings();
 
-  if (!payload.firstName || !payload.lastName) {
-    throw new AppError('First and last name are required', 400);
-  }
-  if (!payload.departmentId) throw new AppError('Department is required', 400);
-  if (!payload.joiningDate) throw new AppError('Date of joining is required', 400);
-  if (!payload.zkUserPin) throw new AppError('ZKTeco user PIN is required', 400);
+  // Only a name is needed. Everything else is optional.
+  const { displayName, firstName, lastName } = splitName(payload);
+  if (!displayName) throw new AppError('Enter a name', 400);
 
-  const dept = await Department.findById(payload.departmentId);
-  if (!dept || !dept.active) throw new AppError('Active department required', 400);
+  let dept = null;
+  if (payload.departmentId) {
+    dept = await Department.findById(payload.departmentId);
+    if (!dept || !dept.active) throw new AppError('Active department required', 400);
+  }
 
   let shift = null;
   if (payload.shiftId) {
@@ -144,9 +171,23 @@ const createEmployee = async (actor, payload) => {
   const employeeNumber =
     String(payload.employeeNumber || '').trim() || (await nextEmployeeNumber());
 
-  const displayName =
-    String(payload.displayName || '').trim() ||
-    [payload.firstName, payload.middleName, payload.lastName].filter(Boolean).join(' ');
+  if (await Employee.exists({ employeeNumber, deletedAt: null })) {
+    throw new AppError('This Employee ID is already used by someone else', 409);
+  }
+
+  // No machine ID given: use the Employee ID, as the gate machine usually does.
+  const pinGiven = String(payload.zkUserPin || '').trim();
+  const zkUserPin = pinGiven || employeeNumber;
+  if (await Employee.exists({ zkUserPin, deletedAt: null })) {
+    throw new AppError(
+      pinGiven
+        ? 'This machine ID is already used by someone else'
+        : `Machine ID ${zkUserPin} (same as the Employee ID) is already used by someone else. Type a different machine ID.`,
+      409
+    );
+  }
+  const joiningDate = payload.joiningDate || null;
+  const today = toLocalDateString(new Date(), settings.timezone);
 
   const dutyStart = payload.dutyStart || shift?.dutyStart || '09:00';
   const dutyEnd = payload.dutyEnd || shift?.dutyEnd || '17:00';
@@ -169,12 +210,14 @@ const createEmployee = async (actor, payload) => {
   try {
     const employee = await Employee.create({
       employeeNumber,
-      firstName: String(payload.firstName).trim(),
-      middleName: String(payload.middleName || '').trim(),
-      lastName: String(payload.lastName).trim(),
+      firstName,
+      middleName: String(payload.firstName || '').trim()
+        ? String(payload.middleName || '').trim()
+        : '',
+      lastName,
       displayName,
       designation: String(payload.designation || '').trim(),
-      department: dept._id,
+      department: dept?._id || null,
       hrRole: ['admin', 'pos'].includes(payload.hrRole) ? payload.hrRole : 'employee',
       allDepartments: false,
       workEmail: payload.workEmail ? String(payload.workEmail).trim().toLowerCase() : null,
@@ -182,16 +225,16 @@ const createEmployee = async (actor, payload) => {
       gender: String(payload.gender || '').trim(),
       cnic: String(payload.cnic || '').trim(),
       photoUrl: String(payload.photoUrl || '').trim(),
-      joiningDate: payload.joiningDate,
+      joiningDate,
       dateOfBirth: payload.dateOfBirth || null,
       status: payload.status === 'inactive' ? 'inactive' : 'active',
-      zkUserPin: String(payload.zkUserPin).trim(),
+      zkUserPin,
       shift: shift?._id || null,
       dutyStart,
       dutyEnd,
       dutyHistory: [
         {
-          fromDate: payload.joiningDate,
+          fromDate: joiningDate || today,
           toDate: null,
           start: dutyStart,
           end: dutyEnd,
@@ -218,10 +261,7 @@ const createEmployee = async (actor, payload) => {
       settings
     );
   } catch (err) {
-    if (err.code === 11000) {
-      const field = Object.keys(err.keyPattern || {})[0] || 'field';
-      throw new AppError(`Duplicate ${field}`, 409);
-    }
+    if (err.code === 11000) throw duplicateError(err);
     throw err;
   }
 };
@@ -244,10 +284,25 @@ const updateEmployee = async (actor, id, payload) => {
     }
   };
 
-  setStr('firstName', payload.firstName);
-  setStr('middleName', payload.middleName);
-  setStr('lastName', payload.lastName);
-  setStr('displayName', payload.displayName);
+  const namesSent = ['displayName', 'firstName', 'middleName', 'lastName'].some(
+    (k) => payload[k] !== undefined
+  );
+  if (namesSent) {
+    const names = splitName({
+      displayName: payload.displayName,
+      firstName: payload.firstName,
+      middleName: payload.middleName,
+      lastName: payload.lastName,
+    });
+    if (!names.displayName) throw new AppError('Enter a name', 400);
+    setStr('displayName', names.displayName);
+    setStr('firstName', names.firstName);
+    setStr('lastName', names.lastName);
+    setStr(
+      'middleName',
+      String(payload.firstName || '').trim() ? payload.middleName || '' : ''
+    );
+  }
   setStr('designation', payload.designation);
   setStr('phone', payload.phone);
   setStr('gender', payload.gender);
@@ -255,7 +310,17 @@ const updateEmployee = async (actor, id, payload) => {
   setStr('photoUrl', payload.photoUrl);
   setStr('dateOfBirth', payload.dateOfBirth);
   const prevZk = employee.zkUserPin;
-  setStr('zkUserPin', payload.zkUserPin);
+  if (payload.zkUserPin !== undefined) {
+    // Cleared machine ID falls back to the Employee ID
+    setStr('zkUserPin', String(payload.zkUserPin || '').trim() || employee.employeeNumber);
+  }
+  if (payload.joiningDate !== undefined) {
+    const next = payload.joiningDate || null;
+    if ((employee.joiningDate || null) !== next) {
+      employee.joiningDate = next;
+      changes.push('joiningDate');
+    }
+  }
   setStr('probationEndedOn', payload.probationEndedOn);
 
   if (payload.workEmail !== undefined) {
@@ -272,11 +337,20 @@ const updateEmployee = async (actor, id, payload) => {
     changes.push('hrRole');
   }
   employee.allDepartments = false;
-  if (payload.departmentId) {
-    const dept = await Department.findById(payload.departmentId);
-    if (!dept) throw new AppError('Department not found', 404);
-    employee.department = dept._id;
-    changes.push('department');
+  if (payload.departmentId !== undefined) {
+    if (!payload.departmentId) {
+      if (employee.department) {
+        employee.department = null;
+        changes.push('department');
+      }
+    } else {
+      const dept = await Department.findById(payload.departmentId);
+      if (!dept) throw new AppError('Department not found', 404);
+      if (String(employee.department || '') !== String(dept._id)) {
+        employee.department = dept._id;
+        changes.push('department');
+      }
+    }
   }
 
   // Attendance privileges removed — always empty
@@ -345,14 +419,11 @@ const updateEmployee = async (actor, id, payload) => {
   try {
     await employee.save();
   } catch (err) {
-    if (err.code === 11000) {
-      const field = Object.keys(err.keyPattern || {})[0] || 'field';
-      throw new AppError(`Duplicate ${field}`, 409);
-    }
+    if (err.code === 11000) throw duplicateError(err);
     throw err;
   }
 
-  if (payload.zkUserPin && String(payload.zkUserPin).trim() !== String(prevZk)) {
+  if (String(employee.zkUserPin) !== String(prevZk)) {
     const remapped = await require('./punch.service').remapUnmappedForPin(
       employee.zkUserPin,
       employee._id
