@@ -83,7 +83,7 @@ const lockWait = (auth, role, now) => {
   return until > now ? Math.ceil((until - now) / 1000) : 0;
 };
 
-/* same steps as the Counter and Owner PINs: ten wrong tries lock it, longer each round */
+/* same steps as the Counter and Owner PINs: ten wrong tries lock it for 2 minutes */
 const noteFail = async (auth, outlet, role, now) => {
   let fail = auth.fail?.[role] || {};
   if (Number(fail.last || 0) < now - 86400000) fail = {};
@@ -91,7 +91,7 @@ const noteFail = async (auth, outlet, role, now) => {
   let rounds = Number(fail.rounds || 0);
   let until = 0;
   if (count >= 10) {
-    until = now + Math.min(1440, 15 * 2 ** Math.min(rounds, 7)) * 60000;
+    until = now + 2 * 60000;
     rounds += 1;
     count = 0;
   }
@@ -206,7 +206,7 @@ const login = async (p = {}) => {
       }
 
       const fails = device.fails + 1;
-      const mins = fails >= 5 ? Math.min(15, 2 ** Math.min(fails - 4, 4)) : 0;
+      const mins = fails >= 5 ? Math.min(2, 2 ** Math.min(fails - 4, 4)) : 0;
       device.fails = fails;
       device.lockedUntil = mins > 0 ? new Date(now + mins * 60 * 1000) : null;
       await device.save();
@@ -238,7 +238,7 @@ const login = async (p = {}) => {
     let nextUntil = 0;
 
     if (count >= 10) {
-      nextUntil = now + Math.min(1440, 15 * 2 ** Math.min(rounds, 7)) * 60000;
+      nextUntil = now + 2 * 60000;
       rounds += 1;
       count = 0;
     }
