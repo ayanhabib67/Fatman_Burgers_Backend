@@ -40,10 +40,11 @@ const ping = async () => {
   };
 };
 
+/* 'credit' (14 Dec 2026) is not a sign-in: it only opens the Credit tab on the counter (see creditUnlock). */
 const setPin = async ({ outlet, role, pin, signOut = false }) => {
   const shop = normalizeOutlet(outlet, 'fatman');
-  if (!['barista', 'owner'].includes(role)) {
-    throw new Error('role must be barista or owner');
+  if (!['barista', 'owner', 'credit'].includes(role)) {
+    throw new Error('role must be barista, owner or credit');
   }
   if (!/^[0-9]{4}$/.test(String(pin || ''))) {
     throw new Error('the PIN must be exactly 4 digits');
@@ -308,7 +309,7 @@ const setPinFromOwner = async (p = {}) => {
   const pin = String(p.pin || '');
   const signOut = p.signOut === true || p.signOut === 'true';
 
-  if (!['barista', 'owner'].includes(role) || !/^[0-9]{4}$/.test(pin)) {
+  if (!['barista', 'owner', 'credit'].includes(role) || !/^[0-9]{4}$/.test(pin)) {
     return { ok: false, error: 'bad_request' };
   }
 
@@ -334,6 +335,50 @@ const setPinFromOwner = async (p = {}) => {
   return { ok: true, pv: auth.pv, token };
 };
 
+/* ---- the Credit tab on the counter (14 Dec 2026) ----
+   The counter opens it with the Credit PIN the owner sets (the Owner PIN works too). The answer is a pass
+   for this device that lasts 30 minutes; it reads earlier months of staff credit (history.creditMonth).
+   The pass is signed with the PIN hashes, so a new Credit or Owner PIN ends every pass at once. */
+const CREDIT_PASS_MS = 30 * 60000;
+const creditPassSig = (auth, device, until) =>
+  sha(`credit:${device._id}:${until}:${auth.salt}:${auth.pins?.credit || ''}:${auth.pins?.owner || ''}`);
+
+const creditPassOk = (auth, device, pass) => {
+  const [u, sig] = String(pass || '').split('.');
+  const until = Number(u);
+  const now = nowMs();
+  if (!until || until < now || until > now + CREDIT_PASS_MS) return false;
+  return sig === creditPassSig(auth, device, until);
+};
+
+const creditUnlock = async (p = {}) => {
+  const device = await findActiveDevice(p.token);
+  if (!device) return { ok: false, error: 'auth' };
+  if (!['barista', 'owner'].includes(device.role)) return { ok: false, error: 'role' };
+  const pin = String(p.pin || '');
+  if (!/^[0-9]{4}$/.test(pin)) return { ok: false, error: 'bad_pin' };
+
+  const auth = await getAuth(device.outlet);
+  const pins = auth?.pins || {};
+  if (!pins.credit && !pins.owner) return { ok: false, error: 'not_set_up' };
+  const now = nowMs();
+  const wait = lockWait(auth, 'credit', now);
+  if (wait > 0) return { ok: false, error: 'locked', wait };
+
+  const ok = (pins.credit && pinHash(auth.salt, 'credit', pin) === pins.credit) ||
+    (pins.owner && pinHash(auth.salt, 'owner', pin) === pins.owner);
+  if (!ok) {
+    const w = await noteFail(auth, device.outlet, 'credit', now);
+    return w > 0 ? { ok: false, error: 'locked', wait: w } : { ok: false, error: 'bad_pin' };
+  }
+  if (auth.fail?.credit?.count) {
+    auth.fail.credit = { count: 0, rounds: Number(auth.fail.credit.rounds || 0), until: 0, last: Number(auth.fail.credit.last || 0) };
+    await saveAuth(device.outlet, auth);
+  }
+  const until = now + CREDIT_PASS_MS;
+  return { ok: true, pass: `${until}.${creditPassSig(auth, device, until)}`, mins: CREDIT_PASS_MS / 60000 };
+};
+
 module.exports = {
   ping,
   login,
@@ -342,4 +387,6 @@ module.exports = {
   setPin,
   setPinFromOwner,
   findActiveDevice,
+  creditUnlock,
+  creditPassOk,
 };

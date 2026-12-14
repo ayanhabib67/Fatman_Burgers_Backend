@@ -30,6 +30,8 @@ const buildPullQuery = ({ outlet, cursor, minDay, mine, back }) => {
         { day: '' },
         { day: { $gte: minDay } },
         { kind: 'orders', 'data.payment': 'Unpaid' },
+        /* credit not yet settled stays on every till, like an unpaid tab, until the owner settles it */
+        { kind: 'orders', 'data.payment': 'Credit', 'data.credit.paid': { $exists: false } },
       ],
     });
   } else {
