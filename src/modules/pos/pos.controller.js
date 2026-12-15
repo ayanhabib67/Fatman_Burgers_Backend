@@ -73,6 +73,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await authService.ping());
     case 'pos_login':
       return rpcOk(res, await authService.login(p || {}));
+    case 'pos_owner_login':
+      return rpcOk(res, await authService.ownerLogin(p || {}));
     case 'pos_sync':
       return rpcOk(res, await syncService.sync(p || {}));
     case 'pos_history':

@@ -49,11 +49,12 @@ const toLocalDateString = (date = new Date(), timezone = DEFAULT_TZ) => {
  * through (cutoff-1) of named month... Spec:
  * August 2026 = 26 Jul 2026 through 25 Aug 2026 when cutoff=26.
  * A date on or after the 26th belongs to the next attendance month.
+ * cutoff 1 (the default) is the plain calendar month: 1st to the last day.
  */
-const attendanceMonthForDate = (dateInput, cutoffDay = 26, timezone = DEFAULT_TZ) => {
+const attendanceMonthForDate = (dateInput, cutoffDay = 1, timezone = DEFAULT_TZ) => {
   const ymd = typeof dateInput === 'string' ? dateInput : toLocalDateString(dateInput, timezone);
   const [y, m, d] = ymd.split('-').map(Number);
-  if (d >= cutoffDay) {
+  if (cutoffDay > 1 && d >= cutoffDay) {
     // belongs to next calendar month's attendance month
     const nm = m === 12 ? 1 : m + 1;
     const ny = m === 12 ? y + 1 : y;
@@ -62,7 +63,11 @@ const attendanceMonthForDate = (dateInput, cutoffDay = 26, timezone = DEFAULT_TZ
   return { year: y, month: m, key: `${y}-${pad(m)}` };
 };
 
-const attendanceMonthRange = (year, month, cutoffDay = 26) => {
+const attendanceMonthRange = (year, month, cutoffDay = 1) => {
+  if (!(cutoffDay > 1)) {
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return { start: `${year}-${pad(month)}-01`, end: `${year}-${pad(month)}-${pad(last)}`, key: `${year}-${pad(month)}` };
+  }
   const prevMonth = month === 1 ? 12 : month - 1;
   const prevYear = month === 1 ? year - 1 : year;
   const start = `${prevYear}-${pad(prevMonth)}-${pad(cutoffDay)}`;

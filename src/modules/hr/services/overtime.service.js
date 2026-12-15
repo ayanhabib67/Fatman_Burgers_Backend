@@ -92,7 +92,7 @@ const endOvertime = async (actor, id, payload = {}) => {
 
 const listOvertime = async (actor, query = {}) => {
   const settings = await getSettings();
-  const cutoff = settings.attendanceCutoffDay || 26;
+  const cutoff = settings.attendanceCutoffDay || 1;
   let year = Number(query.year);
   let month = Number(query.month);
   if (!year || !month) {

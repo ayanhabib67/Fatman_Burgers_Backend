@@ -1,4 +1,9 @@
-const { processPendingPunches } = require('../services/attendanceEngine');
+const { processPendingPunches, refreshOpenDays } = require('../services/attendanceEngine');
+
+/* Open days (someone inside, a duty not started yet) are looked at again this often, so a missing
+   check-out or an absent day shows without waiting for a new punch. */
+const REFRESH_EVERY_MS = 5 * 60 * 1000;
+let lastRefresh = 0;
 
 let timer = null;
 let running = false;
@@ -10,6 +15,11 @@ const tick = async () => {
     const result = await processPendingPunches({ limit: 300 });
     if (result.groups > 0) {
       console.log(`[hr-attendance-worker] rebuilt ${result.groups} employee-day group(s)`);
+    }
+    if (Date.now() - lastRefresh >= REFRESH_EVERY_MS) {
+      lastRefresh = Date.now();
+      const r = await refreshOpenDays();
+      if (r.rebuilt > 0) console.log(`[hr-attendance-worker] refreshed ${r.rebuilt} open day(s)`);
     }
   } catch (err) {
     console.error('[hr-attendance-worker]', err.message || err);

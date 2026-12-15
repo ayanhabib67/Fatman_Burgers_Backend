@@ -290,6 +290,68 @@ const login = async (p = {}) => {
   };
 };
 
+/*
+ * The owner signs in on the till with an email and password (15 Dec 2026): the HR portal's admin
+ * account. One sign-in gives this device an owner token for the POS dashboard and an HR token, so the
+ * HR portal opens already signed in. Only HR admins may sign in as owner.
+ */
+const OWNER_FAIL_LIMIT = 5;
+const OWNER_LOCK_MS = 2 * 60000;
+const ownerFails = new Map();   // email -> { count, until }
+
+const ownerLogin = async (p = {}) => {
+  const outlet = normalizeOutlet(p.outlet, 'fatman');
+  if (!isOutletOk(outlet)) return { ok: false, error: 'bad_request' };
+  const email = String(p.email || '').trim().toLowerCase().slice(0, 200);
+  const password = String(p.password || '').slice(0, 200);
+  if (!email || !password) return { ok: false, error: 'bad_login' };
+
+  const now = nowMs();
+  const fail = ownerFails.get(email);
+  if (fail && fail.until > now) {
+    return { ok: false, error: 'locked', wait: Math.ceil((fail.until - now) / 1000) };
+  }
+
+  // required here, not at the top: the HR module loads its own models and settings
+  const hrAuth = require('../../hr/services/auth.service');
+  let hr = null;
+  try {
+    hr = await hrAuth.login({ email, password });
+  } catch {
+    hr = null;
+  }
+  if (!hr) {
+    const count = (fail && fail.until <= now && fail.count >= OWNER_FAIL_LIMIT ? 0 : fail?.count || 0) + 1;
+    const until = count >= OWNER_FAIL_LIMIT ? now + OWNER_LOCK_MS : 0;
+    if (ownerFails.size > 5000) ownerFails.clear();
+    ownerFails.set(email, { count, until });
+    if (until) return { ok: false, error: 'locked', wait: Math.ceil(OWNER_LOCK_MS / 1000) };
+    return { ok: false, error: 'bad_login' };
+  }
+  ownerFails.delete(email);
+  if (hr.user?.hrRole !== 'admin') return { ok: false, error: 'not_owner' };
+
+  await ensureOutlet(outlet);
+  const auth = await getAuth(outlet);
+  const token = randomToken();
+  await Device.create({
+    tokenHash: sha(token),
+    role: 'owner',
+    outlet,
+    label: String(p.device?.label || 'device').slice(0, 60),
+  });
+
+  return {
+    ok: true,
+    token,
+    role: 'owner',
+    outlet,
+    pv: auth?.pv,
+    v: 3,
+    hr: { token: hr.token, name: hr.user.displayName || '' },
+  };
+};
+
 const findActiveDevice = async (token) => {
   if (!token) return null;
   const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
@@ -382,6 +444,7 @@ const creditUnlock = async (p = {}) => {
 module.exports = {
   ping,
   login,
+  ownerLogin,
   logoutDevice,
   livePerson,
   setPin,
