@@ -82,4 +82,60 @@ const creditMonth = async (p = {}) => {
   };
 };
 
-module.exports = { history, creditMonth };
+/*
+ * Today so far, for the owner's modules page (15 Dec 2026). Same sums as the dashboard's Today tab:
+ * sales = every order's total on today's business day (04:00 to 04:00 Pakistan time), voided ones out;
+ * orders leaves remakes and changes out. Also sales per hour and yesterday's sales by this time.
+ */
+const TZ_MS = 5 * 60 * 60000;
+const CUTOFF_HOUR = 4;
+const IMPORT_ID_MIN = 1e14;
+const bizDay = (ms) => {
+  const d = new Date(ms + TZ_MS - CUTOFF_HOUR * 60 * 60000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+};
+// hours since the day opened (0 = 04:00-05:00 ... 23 = 03:00-04:00), from the order's own clock
+const slotOf = (ms) => Math.floor((((ms + TZ_MS) / 3600000 - CUTOFF_HOUR) % 24 + 24) % 24);
+
+const today = async (p = {}) => {
+  const device = await findActiveDevice(p.token);
+  if (!device) return { ok: false, error: 'auth' };
+  if (device.role !== 'owner') return { ok: false, error: 'owner_only' };
+
+  const now = Date.now();
+  const day = bizDay(now);
+  const prev = bizDay(now - 24 * 3600000);
+  const rows = await Record.find({ outlet: device.outlet, kind: 'orders', day: { $in: [day, prev] } })
+    .select('id day data')
+    .limit(MAX_ROWS)
+    .lean();
+  const ids = rows.map((r) => r.id);
+  const voided = new Set(
+    ids.length
+      ? (await Record.find({ outlet: device.outlet, kind: 'voided', id: { $in: ids } }).select('id').lean()).map((r) => r.id)
+      : []
+  );
+
+  const hours = new Array(24).fill(0);
+  let sales = 0, orders = 0, unpaid = 0, prevByNow = 0, prevAll = 0;
+  const nowSlot = slotOf(now);
+  for (const r of rows) {
+    if (voided.has(r.id)) continue;
+    const o = r.data || {};
+    const total = Number(o.total) || 0;
+    const id = Number(o.id);
+    const at = id > 0 && id < IMPORT_ID_MIN ? id : Number(o.u) || 0;
+    if (r.day === day) {
+      sales += total;
+      if (!o.remake && !o.adj) orders += 1;
+      if (o.payment === 'Unpaid') unpaid += total;
+      if (at) hours[slotOf(at)] += total;
+    } else {
+      prevAll += total;
+      if (at && slotOf(at) <= nowSlot) prevByNow += total;
+    }
+  }
+  return { ok: true, day, sales, orders, unpaid, hours, nowSlot, prevByNow, prevAll };
+};
+
+module.exports = { history, creditMonth, today };

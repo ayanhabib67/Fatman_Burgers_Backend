@@ -79,6 +79,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await syncService.sync(p || {}));
     case 'pos_history':
       return rpcOk(res, await historyService.history(p || {}));
+    case 'pos_today':
+      return rpcOk(res, await historyService.today(p || {}));
     case 'pos_credit_unlock':
       return rpcOk(res, await authService.creditUnlock(p || {}));
     case 'pos_credit_month':
