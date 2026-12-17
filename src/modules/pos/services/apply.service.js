@@ -88,6 +88,15 @@ const tellOrderWritten = (event) => {
   });
 };
 
+/* Staff credit (14 Dec 2026): the till may settle a credit in cash; cutting it from salary is the
+   owner's. A till's copy that only carries the owner's salary settlement back unchanged is fine. */
+const tillCreditRefuses = (raw, current) => {
+  const paid = raw && raw.credit && raw.credit.paid;
+  if (!paid || paid.by !== 'Salary') return '';
+  const was = current && current.data && current.data.credit && current.data.credit.paid;
+  return was && was.by === 'Salary' && Number(was.at) === Number(paid.at) ? '' : 'salary';
+};
+
 /**
  * Core LWW apply — Mongo rewrite of pos.apply (outlet-scoped).
  * Waiter tablets are held to waiterRefuses; the till and the owner write as before.
@@ -138,6 +147,11 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
 
       const current = await Record.findOne({ outlet, kind, id }).lean();
       if (role === 'waiter' && (kind === 'orders' ? waiterRefuses(raw, current, staff) : waiterSignRefuses(raw, current, staff))) {
+        rejected.push(`${kind}:${id}`);
+        if (current) back.push(current.rev);
+        continue;
+      }
+      if (role === 'barista' && kind === 'orders' && tillCreditRefuses(raw, current)) {
         rejected.push(`${kind}:${id}`);
         if (current) back.push(current.rev);
         continue;
@@ -206,4 +220,5 @@ module.exports = {
   waiterSignRefuses,
   keepServerFields,
   onOrderWritten,
+  tillCreditRefuses,
 };

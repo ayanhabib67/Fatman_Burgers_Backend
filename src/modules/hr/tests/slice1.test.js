@@ -27,6 +27,10 @@ const run = async () => {
   const range = attendanceMonthRange(2026, 8, 26);
   assert.strictEqual(range.start, '2026-07-26');
   assert.strictEqual(range.end, '2026-08-25');
+  // cutoff 1: the calendar month
+  assert.strictEqual(attendanceMonthForDate('2026-12-31', 1).key, '2026-12');
+  assert.deepStrictEqual(attendanceMonthRange(2026, 2, 1), { start: '2026-02-01', end: '2026-02-28', key: '2026-02' });
+  assert.strictEqual(attendanceMonthRange(2026, 12, 1).end, '2026-12-31');
 
   assert.strictEqual(probationEndDate('2026-01-15'), '2026-07-15');
   assert.strictEqual(

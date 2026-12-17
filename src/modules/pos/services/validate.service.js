@@ -85,7 +85,20 @@ const isValidRecord = (kind, record) => {
 
   // orders + voided
   if (!isNumber(record.no) || !isNumber(record.total) || !Array.isArray(record.items)) return false;
-  if (!['Cash', 'Card', 'Transfer', 'Unpaid'].includes(record.payment || '')) return false;
+  if (!['Cash', 'Card', 'Transfer', 'Unpaid', 'Credit'].includes(record.payment || '')) return false;
+  /* Credit (14 Dec 2026): staff eat now and settle at month end. The order names whose credit it is,
+     and once settled, how (cash into the drawer, or cut from salary). */
+  if (record.payment === 'Credit' && !isPlainObject(record.credit)) return false;
+  if (record.credit != null) {
+    const c = record.credit;
+    if (!isPlainObject(c) || typeof c.name !== 'string' || !c.name || c.name.length > 40) return false;
+    if (c.id != null && !isNumber(c.id)) return false;
+    if (c.paid != null) {
+      const pd = c.paid;
+      if (!isPlainObject(pd) || !['Cash', 'Salary'].includes(pd.by) || !isText(pd.iso, 10) || !isText(pd.who, 30)) return false;
+      if (pd.at != null && !isNumber(pd.at)) return false;
+    }
+  }
   if (record.sub != null && !isNumber(record.sub)) return false;
   if (record.cogs != null && !isNumber(record.cogs)) return false;
   if (record.discount != null && !isNumber(record.discount)) return false;

@@ -21,6 +21,8 @@ const updateSettings = async (patch = {}) => {
     'punchDedupeSeconds',
     'checkoutConfirmMinutes',
     'punchDirectionMode',
+    'duplicatePunchMinutes',
+    'insideAfterDutyEndMinutes',
   ];
   const $set = {};
   for (const key of allowed) {
@@ -41,7 +43,7 @@ const nextEmployeeNumber = async () => {
       $setOnInsert: {
         key: 'default',
         timezone: 'Asia/Karachi',
-        attendanceCutoffDay: 26,
+        attendanceCutoffDay: 1,
         employeeNumberPrefix: 'FB',
         defaultLeaveEntitlement: 30,
       },

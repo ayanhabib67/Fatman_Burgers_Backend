@@ -8,6 +8,7 @@ const STATUSES = [
   'Early-departure',
   'Incomplete',
   'Missing Check-Out',
+  'Missing Check-In',
   'Weekend',
   'Public-holiday',
   'Leave',
