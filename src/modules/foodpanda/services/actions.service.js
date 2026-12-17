@@ -1,8 +1,10 @@
 const FoodpandaOrder = require('../models/FoodpandaOrder');
 const client = require('./middlewareClient');
 const pos = require('./pos.service');
+const { cancelOrder } = require('./cancel.service');
 const config = require('../../../config');
-const { acceptanceTimeFor, REJECT_REASONS } = require('../lib/orderType');
+const { acceptanceTimeFor, REJECT_REASONS, MIN_LEAD_MS } = require('../lib/orderType');
+const { adjustStepsOf } = require('../lib/mapper');
 
 /* What we tell Foodpanda about an order: accept, reject, prepared (food ready for their rider) and
    picked up (customer or our own rider took it). Each is queued on the order (pending) and sent at
@@ -127,6 +129,17 @@ const processOne = async (id) => {
       return;
     }
 
+    /* customer care cancelled it before we answered: Foodpanda says so in the 409 */
+    if (out && out.status === 409 && String(out.body?.currentState || '').toUpperCase() === 'CANCELLED') {
+      await clearPending(fpo, p, { lastError: '' }, `conflict_${p.action}`, 'order already CANCELLED on Foodpanda');
+      try {
+        await cancelOrder(fpo, { source: 'conflict' });
+      } catch (e) {
+        log(fpo, `cancelled on Foodpanda but the till void failed: ${e.message}`);
+      }
+      return;
+    }
+
     const conflict = !!out && out.status === 409 && RETRY_409_STATES.includes(String(out.body?.currentState || ''));
     const retryable = err ? !!err.retryable : out.status === 429 || out.status >= 500 || (conflict && p.action === 'accept');
     const detail = err
@@ -174,11 +187,18 @@ const findFor = (outlet, posId) => FoodpandaOrder.findOne({ outlet, posId: Numbe
 
 /* ---- what the till asks for ---- */
 
-const accept = async (outlet, posId, { minutes = null, by = '' } = {}) => {
-  const fpo = await findFor(outlet, posId);
+const accept = async (outlet, posId, { minutes = null, adjust = null, by = '' } = {}) => {
+  let fpo = await findFor(outlet, posId);
   if (!fpo) return { ok: false, error: 'not_found' };
   if (fpo.pending?.action === 'accept') return viewOf(fpo._id);
   if (fpo.status !== 'new') return { ok: false, error: 'status', st: fpo.status };
+
+  /* the till chose to move the rider's time (-10, -5, +5, +10): Foodpanda must take that first */
+  if (adjust != null && Number(adjust) !== 0) {
+    const moved = await adjustPrep(outlet, posId, { minutes: adjust, by });
+    if (!moved.ok) return moved;
+    fpo = await findFor(outlet, posId);
+  }
 
   const url = fpo.callbackUrls?.orderAcceptedUrl;
   if (!url) {
@@ -187,7 +207,8 @@ const accept = async (outlet, posId, { minutes = null, by = '' } = {}) => {
     await safeSetFp(fpo, { st: 'accepted', err: undefined });
     return { ok: true, st: 'accepted' };
   }
-  const acceptanceTime = acceptanceTimeFor(fpo.raw, { minutes, defaultMinutes: config.foodpanda.prepMinutes });
+  const order = fpo.pickupAt && fpo.raw?.delivery ? { ...fpo.raw, delivery: { ...fpo.raw.delivery, riderPickupTime: fpo.pickupAt } } : fpo.raw;
+  const acceptanceTime = acceptanceTimeFor(order, { minutes: fpo.pickupAt ? null : minutes, defaultMinutes: config.foodpanda.prepMinutes });
   const expiry = fpo.expiryDate ? fpo.expiryDate.getTime() : 0;
   await queue(fpo, 'accept', {
     url,
@@ -234,4 +255,106 @@ const served = async (outlet, posId, { by = '' } = {}) => {
   return viewOf(fpo._id);
 };
 
-module.exports = { accept, reject, served, processOne, processDue, RETRY_409_STATES };
+/* ---- moving the rider's pickup time (Foodpanda rider orders only) ----
+   Foodpanda sends the allowed steps (usually -10, -5, +5, +10) and the earliest and latest time.
+   Only before we accept (Foodpanda's test case 6.1.1). Sent at once (not queued): the till waits
+   for the answer, and nothing is accepted if Foodpanda refuses the time. */
+const FP_REFUSAL = {
+  PREPARATION_TIME_EXCEEDS_ALLOWED_MAX_TIME: 'later than Foodpanda allows',
+  PREPARATION_TIME_BELOW_ALLOWED_MIN_TIME: 'too soon for Foodpanda to find a rider',
+};
+
+const answerText = (out) => {
+  const code = String(out.body?.code || '');
+  return (FP_REFUSAL[code] || `HTTP ${out.status}${code ? ` ${code}` : ''}${out.body?.message ? ` ${String(out.body.message).slice(0, 120)}` : ''}`).trim();
+};
+
+const adjustPrep = async (outlet, posId, { minutes, by = '' } = {}) => {
+  const fpo = await findFor(outlet, posId);
+  if (!fpo) return { ok: false, error: 'not_found' };
+  if (fpo.type !== 'own') return { ok: false, error: 'not_rider' };
+  if (fpo.status !== 'new' || fpo.pending) return { ok: false, error: 'status', st: fpo.status };
+  const url = fpo.callbackUrls?.orderPreparationTimeAdjustmentUrl;
+  if (!url) return { ok: false, error: 'no_url' };
+
+  const info = fpo.raw?.preparationTimeAdjustmentInformation || {};
+  const m = Math.round(Number(minutes));
+  if (!adjustStepsOf(fpo.raw || {}).includes(m)) return { ok: false, error: 'minutes' };
+  const base = Date.parse(fpo.pickupAt || fpo.raw?.delivery?.riderPickupTime || '');
+  if (!Number.isFinite(base)) return { ok: false, error: 'no_time' };
+  const at = base + m * 60000;
+  const min = Date.parse(info.minPickUpTimestamp || info.minPickupTimestamp || '');
+  const max = Date.parse(info.maxPickUpTimestamp || info.maxPickupTimestamp || '');
+  if (at < Date.now() + MIN_LEAD_MS || (Number.isFinite(min) && at < min)) return { ok: false, error: 'too_early' };
+  if (Number.isFinite(max) && at > max) return { ok: false, error: 'too_late' };
+
+  const iso = new Date(at).toISOString();
+  let out;
+  try {
+    out = await client.call(url, { expectedPickupAt: iso });
+  } catch (err) {
+    return { ok: false, error: 'foodpanda', message: err.message };
+  }
+  if (out.status < 200 || out.status >= 300) {
+    await FoodpandaOrder.updateOne({ _id: fpo._id }, event('prep_refused', `${m} min: ${answerText(out)}`));
+    return { ok: false, error: 'foodpanda', message: answerText(out) };
+  }
+  await FoodpandaOrder.updateOne({ _id: fpo._id }, { $set: { pickupAt: iso }, ...event('prep_adjusted', `${m > 0 ? '+' : ''}${m} min, rider at ${iso} ${by}`.trim()) });
+  await safeSetFp(fpo, { ra: iso });
+  log(fpo, `rider time moved ${m > 0 ? '+' : ''}${m} min to ${iso}`);
+  return { ok: true, st: fpo.status, ra: iso };
+};
+
+/* ---- changing items after acceptance (an item ran out): fewer of a product, or none ----
+   Foodpanda answers at once that it took the request (202), then calls our status endpoint with
+   PRODUCT_ORDER_MODIFICATION_SUCCESSFUL (and the updated order, which the tills then show) or
+   _FAILED. One change at a time; one left unanswered for 10 minutes no longer blocks the next. */
+const MOD_STALE_MS = 10 * 60000;
+
+const modify = async (outlet, posId, { changes = [], by = '' } = {}) => {
+  const fpo = await findFor(outlet, posId);
+  if (!fpo) return { ok: false, error: 'not_found' };
+  if (!['accepted', 'prepared'].includes(fpo.status)) return { ok: false, error: 'status', st: fpo.status };
+  if (fpo.modifying && Date.now() - new Date(fpo.modifying.at).getTime() < MOD_STALE_MS) return { ok: false, error: 'busy' };
+  const url = fpo.callbackUrls?.orderProductModificationUrl;
+  if (!url) return { ok: false, error: 'no_url' };
+
+  const products = Array.isArray(fpo.raw?.products) ? fpo.raw.products : [];
+  const list = [];
+  for (const c of (Array.isArray(changes) ? changes : []).slice(0, 40)) {
+    const p = products.find((x) => x && x.id != null && String(x.id) === String(c?.fpid));
+    if (!p || list.some((x) => x.id === String(p.id))) return { ok: false, error: 'bad_request' };
+    const have = Math.max(1, Math.round(Number(p.quantity)) || 1);
+    const q = Math.round(Number(c.q));
+    /* only fewer: Foodpanda does not let a vendor add */
+    if (!Number.isFinite(q) || q < 0 || q >= have) return { ok: false, error: 'bad_request' };
+    const remoteCode = String(p.remoteCode || '');
+    list.push(
+      q === 0
+        ? { id: String(p.id), remoteCode, modification: { type: 'REMOVAL' } }
+        : { id: String(p.id), remoteCode, quantity: String(q), modification: { type: 'CHANGE', properties: ['quantity'] } }
+    );
+  }
+  if (!list.length) return { ok: false, error: 'bad_request' };
+  if (list.filter((x) => x.modification.type === 'REMOVAL').length === products.length) return { ok: false, error: 'all_removed' };
+
+  let out;
+  try {
+    out = await client.call(url, { modifications: { products: list } });
+  } catch (err) {
+    return { ok: false, error: 'foodpanda', message: err.message };
+  }
+  if (out.status < 200 || out.status >= 300) {
+    await FoodpandaOrder.updateOne({ _id: fpo._id }, event('modify_refused', answerText(out)));
+    return { ok: false, error: 'foodpanda', message: answerText(out) };
+  }
+  await FoodpandaOrder.updateOne(
+    { _id: fpo._id },
+    { $set: { modifying: { at: new Date(), by: String(by).slice(0, 40), products: list } }, ...event('modify_sent', `${list.length} line(s) ${by}`.trim()) }
+  );
+  await safeSetFp(fpo, { mod: 'sent', err: undefined });
+  log(fpo, `item change sent (${list.length} line(s))`);
+  return { ok: true, st: fpo.status, mod: 'sent' };
+};
+
+module.exports = { accept, reject, served, adjustPrep, modify, processOne, processDue, RETRY_409_STATES };

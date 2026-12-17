@@ -14,12 +14,15 @@ const middlewareJwt = (secret, payload = { service: 'middleware' }, header = { t
 
 const iso = (ms) => new Date(ms).toISOString();
 
-const fpOrder = ({ type = 'own', base = 'http://127.0.0.1:1', token = crypto.randomUUID(), now = Date.now(), products } = {}) => {
+const fpOrder = ({ type = 'own', base = 'http://127.0.0.1:1', token = crypto.randomUUID(), now = Date.now(), products, discounts = [], expiresInMs = 10 * 60000 } = {}) => {
   const delivery =
     type === 'pickup'
       ? null
       : {
-          address: type === 'vendor' ? { postcode: '54000', city: 'Lahore', street: 'Main Blvd', number: '1' } : null,
+          address:
+            type === 'vendor'
+              ? { postcode: '54000', city: 'Lahore', street: 'Main Blvd', number: '1', building: 'Plaza 7', deliveryInstructions: 'Ring twice, no cutlery' }
+              : null,
           expectedDeliveryTime: iso(now + 50 * 60000),
           expressDelivery: false,
           riderPickupTime: type === 'own' ? iso(now + 25 * 60000) : null,
@@ -32,12 +35,12 @@ const fpOrder = ({ type = 'own', base = 'http://127.0.0.1:1', token = crypto.ran
     createdAt: iso(now),
     customer: { email: 'x', firstName: 'Ali', lastName: 'Khan', mobilePhone: '+92 300 0000000', flags: [] },
     delivery,
-    discounts: [],
+    discounts,
     expeditionType: type === 'pickup' ? 'pickup' : 'delivery',
-    expiryDate: iso(now + 10 * 60000),
+    expiryDate: iso(now + expiresInMs),
     extraParameters: {},
     localInfo: { countryCode: 'PK', currencySymbol: 'Rs.', platform: 'Foodpanda', platformKey: 'FP_PK' },
-    payment: { status: 'paid', type: 'paid' },
+    payment: { status: 'paid', type: 'Online payment' },
     test: true,
     preOrder: false,
     pickup: type === 'pickup' ? { pickupTime: iso(now + 20 * 60000) } : null,
@@ -74,11 +77,17 @@ const fpOrder = ({ type = 'own', base = 'http://127.0.0.1:1', token = crypto.ran
     ],
     corporateTaxId: '',
     vouchers: [],
+    preparationTimeAdjustmentInformation:
+      type === 'own'
+        ? { minPickUpTimestamp: iso(now + 5 * 60000), maxPickUpTimestamp: iso(now + 60 * 60000), preparationTimeChangeIntervalsInMinutes: [-10, -5, 5, 10] }
+        : undefined,
     callbackUrls: {
       orderAcceptedUrl: `${base}/v2/order/status/${token}`,
       orderRejectedUrl: `${base}/v2/order/status/${token}`,
       orderPickedUpUrl: `${base}/v2/order/status/${token}`,
       orderPreparedUrl: `${base}/v2/orders/${token}/preparation-completed`,
+      orderProductModificationUrl: `${base}/v2/order/${token}/modifications/product`,
+      ...(type === 'own' ? { orderPreparationTimeAdjustmentUrl: `${base}/v2/orders/${token}/adjust-preparation-time` } : {}),
     },
     someFieldFoodpandaAddsLater: { anything: true },
   };

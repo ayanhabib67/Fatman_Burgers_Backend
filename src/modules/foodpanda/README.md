@@ -21,6 +21,30 @@ Kitchen "Handed over" (pickup / our rider)   ─▶ order_picked_up
 Foodpanda ──PUT posOrderStatus──▶ ORDER_CANCELLED: voided · COURIER_ARRIVED_AT_VENDOR: "RIDER HERE" on the kitchen card
 ```
 
+Added for Foodpanda's UAT (Dec 2026):
+
+- **Cancelled without a word to us.** Foodpanda does not call us when an order is cancelled before we
+  answer it. So the worker voids an order still unanswered 60 s after its `expiryDate` (their auto-cancel),
+  an order whose accept or reject comes back 409 with `currentState: CANCELLED`, and, once a minute,
+  any open order on Foodpanda's list of cancelled orders (`GET /v2/chains/{chain}/orders/ids`, which needs
+  `FOODPANDA_CHAIN_CODE`).
+- **Discounts.** The order-level `discounts` (they already include item-level ones) are split by sponsor.
+  The `VENDOR` part (and any part with no sponsor named) is the order's `discount`. Tax is worked out as
+  tax.js does it: on the sale before the discount. Foodpanda's own figures (grand total, VAT, fees, the split)
+  sit in `fp` and show on the till, so the amounts can be checked against theirs.
+- **Rider and receipt details.** The phone, payment type and status, customer comment, delivery
+  instructions and, for our own rider, the address. These go in `fp`, show on the till and print on the slips.
+- **Moving the Foodpanda rider's time** (`orderPreparationTimeAdjustmentUrl`): the steps Foodpanda sends
+  (usually -10/-5/+5/+10), offered in the till's Accept dialog. Foodpanda must take the new time before the
+  accept is sent, and the accept then carries it. Only before accepting, as test case 6.1.1 says.
+- **Changing items after accepting** (`orderProductModificationUrl`): on the till's Change button, fewer of a
+  product or none. Foodpanda answers 202, then `PRODUCT_ORDER_MODIFICATION_SUCCESSFUL` with the updated
+  order (the till order is rebuilt from it, and the kitchen gets a change slip) or `_FAILED` (shown on the
+  till). One change at a time.
+- **Opening and closing the store** from the till's Till tab (`/v2/chains/{chain}/remoteVendors/{remoteId}/availability`).
+  The choices come from Foodpanda's own answer: open, closed for N minutes, closed today. Who changed it
+  last is kept.
+
 Calls to Foodpanda go through an outbox on the `FoodpandaOrder` record (`pending`). A 409 while
 Foodpanda is still settling, a 429, a 5xx or a network failure is retried by the worker (every 5 s)
 until the order's expiry. A final refusal shows in red on the till's bar, and the order can be tried again.
@@ -49,7 +73,8 @@ The menu is mapped by `remoteCode` instead (below).
 | `FOODPANDA_USERNAME` / `FOODPANDA_PASSWORD` | staging login | production login |
 | `FOODPANDA_PLUGIN_SECRET` | staging `pluginSecret` | production `secret` |
 | `FOODPANDA_ALLOWED_IPS` | `34.246.34.27,18.202.142.208,54.72.10.41` | `3.0.217.166,3.1.134.42,3.1.56.76` |
-| `FOODPANDA_OUTLETS` | `fatman` | `fatman` |
+| `FOODPANDA_OUTLETS` | `POS123:fatman_uat` (Foodpanda's test store) | `<remoteId>:fatman` |
+| `FOODPANDA_CHAIN_CODE` | `Greenwich_PK_UAT` | from Foodpanda |
 
 The rest have working defaults: `FOODPANDA_AUTO_ACCEPT=false`, `FOODPANDA_PREP_MINUTES=20`,
 `FOODPANDA_PRICE_SOURCE=pos`, `FOODPANDA_TAX_RATE=15`, `FOODPANDA_PACKAGING_COST=15`,
@@ -89,6 +114,28 @@ The JWT still guards every request.
   server's `fp`.
 - **Voiding** an accepted Foodpanda order on the till does **not** cancel it on Foodpanda. The void
   dialog says so; call Foodpanda for that.
+
+## Foodpanda's UAT sheet
+
+Foodpanda's test store (`sfb1`, remoteId `POS123`, chain `Greenwich_PK_UAT`) is a private store on
+the real foodpanda.pk app. Its orders come from the production (Asia) middleware, so the UAT server
+uses the production values above, against its **own database**.
+
+The sheet's cases that are calls we make ourselves are run from the server and print the answer
+(never a password, secret or token):
+
+```
+npm run foodpanda:uat -- login | login-wrong | login-no-grant          # 2.1.1, 2.1.2
+npm run foodpanda:uat -- avail | avail-open | avail-close 30           # 12.1.2-12.1.5
+npm run foodpanda:uat -- avail-bad-token | avail-bad-key | avail-bad-rid | avail-bad-state   # 12.1.1, 12.1.6-12.1.8
+npm run foodpanda:uat -- orders accepted 24 | orders cancelled 24      # 14.1.1, 14.2.1
+npm run foodpanda:uat -- orders-bad-vendor | orders-bad-chain | orders-bad-status   # 14.1.2
+npm run foodpanda:uat -- order <id> | order-bad-chain <id> | order-bad-id          # 15.1.1, 15.1.2
+npm run foodpanda:uat -- recent 20      # our last orders: code, token, number, status, events
+```
+
+The rest are placed as orders on the test store and answered on the till. Test orders must be under
+2 days old when the sheet goes back. The menu stays frozen during UAT.
 
 ## Tests
 

@@ -56,8 +56,16 @@ const config = {
     password: process.env.FOODPANDA_PASSWORD || '',
     /* verifies the JWT Foodpanda sends with every request to us */
     pluginSecret: process.env.FOODPANDA_PLUGIN_SECRET || '',
-    /* remoteId Foodpanda uses in our URLs = the outlet name on this POS */
-    outlets: parseList(process.env.FOODPANDA_OUTLETS, ['fatman']).map((o) => o.toLowerCase()),
+    /* The remoteId(s) Foodpanda puts in our URLs, and the outlet on this POS each one feeds:
+       "POS123:fatman" (Foodpanda chose the remoteId) or just "fatman" (remoteId = outlet name). */
+    vendors: parseList(process.env.FOODPANDA_OUTLETS, ['fatman']).map((entry) => {
+      const [remoteId, outlet] = entry.split(':').map((s) => s.trim());
+      return { remoteId, outlet: (outlet || remoteId).toLowerCase() };
+    }),
+    /* the chain code Foodpanda gave us (for the store's open/close and the order lists) */
+    chainCode: String(process.env.FOODPANDA_CHAIN_CODE || '').trim(),
+    /* an order not answered by Foodpanda's expiry time is cancelled by them; drop it after this grace */
+    expiryGraceMs: numberOr(process.env.FOODPANDA_EXPIRY_GRACE_SECONDS, 60) * 1000,
     /* empty = any IP (the JWT is still required) */
     allowedIps: parseList(process.env.FOODPANDA_ALLOWED_IPS),
     /* callback URLs in an order are only called on these hosts */

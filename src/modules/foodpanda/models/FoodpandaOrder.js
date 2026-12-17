@@ -49,6 +49,14 @@ const foodpandaOrderSchema = new mongoose.Schema(
     },
     acceptanceTime: { type: String, default: '' },
     rejectReason: { type: String, default: '' },
+    /* why it was cancelled: Foodpanda's message, 'expired' (not answered in time), 'swept' (found on their cancelled list) */
+    cancelReason: { type: String, default: '' },
+    /* the rider pickup time after the shop moved it (prep time adjustment); '' = Foodpanda's own */
+    pickupAt: { type: String, default: '' },
+    /* a product modification sent and not yet answered (Foodpanda allows one at a time) */
+    modifying: { type: mongoose.Schema.Types.Mixed, default: null },
+    /* the order as first dispatched, kept when a product modification replaces raw */
+    rawOriginal: { type: mongoose.Schema.Types.Mixed, default: null },
     callbackUrls: { type: mongoose.Schema.Types.Mixed, default: {} },
     pending: { type: pendingSchema, default: null },
     posWritten: { type: Boolean, default: false },
@@ -66,5 +74,6 @@ foodpandaOrderSchema.index({ remoteId: 1, remoteOrderId: 1 }, { unique: true });
 foodpandaOrderSchema.index({ outlet: 1, posId: 1 }, { unique: true });
 foodpandaOrderSchema.index({ 'pending.nextAt': 1 }, { partialFilterExpression: { 'pending.action': { $exists: true } } });
 foodpandaOrderSchema.index({ posWritten: 1, createdAt: 1 });
+foodpandaOrderSchema.index({ status: 1, expiryDate: 1 });
 
 module.exports = mongoose.model('FoodpandaOrder', foodpandaOrderSchema);

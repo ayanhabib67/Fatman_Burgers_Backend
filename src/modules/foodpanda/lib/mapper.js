@@ -115,7 +115,70 @@ const lineFor = (product, { menu, priceSource }) => {
   }
   const note = cut(product.comment, 80);
   if (note) line.note = note;
+  /* Foodpanda's id for this product: an item change sent back to them names it */
+  const fpid = cut(product.id, 80);
+  if (fpid) line.fpid = fpid;
   return { line, missing };
+};
+
+/* Discounts as Foodpanda sends them at order level (they already include item-level ones), split
+   by who pays: VENDOR is the shop's money (it lowers the sale), PLATFORM and THIRD_PARTY are not.
+   A part with no sponsor named is counted as the shop's, and shown as such. */
+const discountsOf = (fp) => {
+  const list = [];
+  let vendor = 0;
+  let platform = 0;
+  let third = 0;
+  (Array.isArray(fp.discounts) ? fp.discounts : []).slice(0, 20).forEach((d) => {
+    if (!d || typeof d !== 'object') return;
+    const amount = money(d.amount);
+    if (!amount) return;
+    let v = 0;
+    let p = 0;
+    let t = 0;
+    (Array.isArray(d.sponsorships) ? d.sponsorships : []).forEach((s) => {
+      const a = money(s?.amount);
+      const who = String(s?.sponsor || '').toUpperCase();
+      if (who === 'VENDOR') v += a;
+      else if (who === 'PLATFORM') p += a;
+      else t += a;
+    });
+    const unnamed = round2(amount - v - p - t);
+    if (unnamed > 0) v += unnamed;
+    vendor += v;
+    platform += p;
+    third += t;
+    list.push({ n: cut(d.name || d.type || 'Discount', 40), a: round2(amount), v: round2(v), p: round2(p), t: round2(t) });
+  });
+  return { list, vendor: round2(vendor), platform: round2(platform), third: round2(third) };
+};
+
+const feesOf = (price = {}) => {
+  if (Array.isArray(price.deliveryFees) && price.deliveryFees.length) {
+    return round2(price.deliveryFees.reduce((s, f) => s + money(f?.value), 0));
+  }
+  return round2(money(price.deliveryFee));
+};
+
+/* our own rider needs the address; Foodpanda sends none for their riders' orders */
+const addressOf = (a) => {
+  if (!a || typeof a !== 'object') return '';
+  const street = [a.number, a.street].map((x) => cut(x, 80)).filter(Boolean).join(' ');
+  return cut(
+    [a.flatNumber && `Flat ${cut(a.flatNumber, 20)}`, a.floor && `Floor ${cut(a.floor, 20)}`, a.building, street, a.deliveryArea, a.deliveryMainArea, a.city, a.postcode]
+      .map((x) => cut(x, 80))
+      .filter(Boolean)
+      .join(', '),
+    200
+  );
+};
+
+const adjustStepsOf = (fp) => {
+  const raw = fp.preparationTimeAdjustmentInformation?.preparationTimeChangeIntervalsInMinutes;
+  const steps = (Array.isArray(raw) && raw.length ? raw : [-10, -5, 5, 10])
+    .map((m) => Math.round(Number(m)))
+    .filter((m) => Number.isFinite(m) && m !== 0 && Math.abs(m) <= 60);
+  return [...new Set(steps)].sort((a, b) => a - b).slice(0, 8);
 };
 
 const customerShort = (customer) => {
@@ -151,7 +214,10 @@ const buildPosOrder = (fp, { posId, no, now = Date.now(), menu, accountId = null
   });
   sub = round2(sub);
   const rate = money(cfg.taxRate) > 0 ? money(cfg.taxRate) : 0;
+  /* as the till's tax.js: tax on the sale before discount, then the discount comes off */
   const taxAmt = rate ? round2((sub * rate) / 100) : 0;
+  const disc = discountsOf(fp);
+  const discount = Math.min(sub, disc.vendor);
 
   const code = cut(fp.code, 40);
   const noteBits = [`Foodpanda ${code || cut(fp.shortCode, 20)}`];
@@ -173,9 +239,9 @@ const buildPosOrder = (fp, { posId, no, now = Date.now(), menu, accountId = null
     time: tillTime(now, timeOpts),
     items,
     sub,
-    discount: 0,
+    discount,
     discountPct: 0,
-    total: rate ? round2(sub + taxAmt) : sub,
+    total: round2(sub - discount + taxAmt),
     cogs: round2(cogs),
     channel: 'Foodpanda',
     payment: 'Unpaid',
@@ -202,10 +268,43 @@ const buildPosOrder = (fp, { posId, no, now = Date.now(), menu, accountId = null
       gt: money(fp.price?.grandTotal),
     },
   };
+  /* Foodpanda's own figures, shown beside ours so the amounts can be checked */
+  const f = record.fp;
+  const price = fp.price || {};
+  if (price.totalNet != null && price.totalNet !== '') f.tn = money(price.totalNet);
+  if (price.vatTotal != null && price.vatTotal !== '') f.vt = money(price.vatTotal);
+  const fee = feesOf(price);
+  if (fee) f.fee = fee;
+  if (money(price.collectFromCustomer)) f.cfc = money(price.collectFromCustomer);
+  if (money(price.payRestaurant)) f.pr = money(price.payRestaurant);
+  if (disc.list.length) {
+    f.disc = disc.list;
+    f.dv = disc.vendor;
+    f.dp = disc.platform;
+    if (disc.third) f.d3 = disc.third;
+  }
+  /* what the rider and the receipt need */
+  const pt = cut(fp.payment?.type, 40);
+  if (pt) f.pt = pt;
+  const ps = cut(fp.payment?.status, 20);
+  if (ps) f.ps = ps;
+  const ph = cut(fp.customer?.mobilePhone, 30);
+  if (ph) f.ph = ph;
+  const cc = cut(fp.comments?.customerComment, 300);
+  if (cc) f.cc = cc;
+  const di = cut(fp.delivery?.address?.deliveryInstructions, 200);
+  if (di) f.di = di;
+  if (type === 'vendor') {
+    const ad = addressOf(fp.delivery?.address);
+    if (ad) f.ad = ad;
+  }
+  /* what the till may offer: moving the rider's time (Foodpanda riders only), changing items */
+  if (type === 'own' && fp.callbackUrls?.orderPreparationTimeAdjustmentUrl) f.adj = adjustStepsOf(fp);
+  if (fp.callbackUrls?.orderProductModificationUrl) f.mo = 1;
   if (rate) record.tax = { rate, sale: sub, tax: taxAmt };
   if (accountId != null) record.acct = accountId;
 
   return { record, missing, type };
 };
 
-module.exports = { buildPosOrder, buildMenuIndex, findMenuItem, round2 };
+module.exports = { buildPosOrder, buildMenuIndex, findMenuItem, discountsOf, addressOf, adjustStepsOf, round2 };

@@ -5,7 +5,7 @@ const assert = require('assert');
 const { verifyHmacJwt, bearerToken } = require('../lib/jwt');
 const { orderTypeOf, acceptanceTimeFor } = require('../lib/orderType');
 const { tradingIso, tillDate } = require('../lib/time');
-const { buildPosOrder, buildMenuIndex } = require('../lib/mapper');
+const { buildPosOrder, buildMenuIndex, discountsOf, addressOf, adjustStepsOf } = require('../lib/mapper');
 const { isValidRecord } = require('../../pos/services/validate.service');
 const { keepServerFields } = require('../../pos/services/apply.service');
 const { middlewareJwt, fpOrder } = require('./fixtures');
@@ -186,6 +186,76 @@ check('allow-list address: through local nginx only the rightmost entry counts',
   assert.strictEqual(clientIp(reqFrom('::ffff:127.0.0.1', '3.0.217.166, 203.0.113.7')), '203.0.113.7');
   assert.strictEqual(clientIp(reqFrom('::1', ' 1.1.1.1 ,  3.1.56.76 ')), '3.1.56.76');
   assert.strictEqual(clientIp(reqFrom('127.0.0.1')), '127.0.0.1');
+});
+
+/* --- UAT additions (Dec 2026) --- */
+const config = require('../../../config');
+const { outletFor, remoteIdFor } = require('../lib/vendors');
+const { tokenMatches } = require('../services/sweep.service');
+
+check('FOODPANDA_OUTLETS pairs: POS123 feeds fatman_uat; a bare name is both', () => {
+  const saved = config.foodpanda.vendors;
+  config.foodpanda.vendors = [{ remoteId: 'POS123', outlet: 'fatman_uat' }, { remoteId: 'fatman', outlet: 'fatman' }];
+  assert.strictEqual(outletFor('POS123'), 'fatman_uat');
+  assert.strictEqual(outletFor('pos123'), 'fatman_uat');
+  assert.strictEqual(outletFor('fatman'), 'fatman');
+  assert.strictEqual(outletFor('POS999'), null);
+  assert.strictEqual(outletFor(''), null);
+  assert.strictEqual(remoteIdFor('fatman_uat'), 'POS123');
+  config.foodpanda.vendors = saved;
+});
+check('discounts split by sponsor; an unnamed part counts as the shop\'s', () => {
+  const d = discountsOf({
+    discounts: [
+      { name: 'First Order', amount: '4.50', sponsorships: [{ sponsor: 'PLATFORM', amount: '1.50' }, { sponsor: 'VENDOR', amount: '1.50' }, { sponsor: 'THIRD_PARTY', amount: '1.50' }] },
+      { name: 'Online Payment', amount: '1.00', sponsorships: [{ sponsor: 'PLATFORM', amount: '1.00' }] },
+      { name: 'Burger Hour', amount: '1.00', sponsorships: [{ sponsor: 'VENDOR', amount: '1.00' }] },
+      { name: 'Old style', amount: '10' },
+      { name: 'zero', amount: '0' },
+    ],
+  });
+  assert.strictEqual(d.list.length, 4);
+  assert.strictEqual(d.vendor, 12.5);
+  assert.strictEqual(d.platform, 2.5);
+  assert.strictEqual(d.third, 1.5);
+  assert.deepStrictEqual(discountsOf({}), { list: [], vendor: 0, platform: 0, third: 0 });
+});
+check('a discount lowers the till total the way tax.js works it (tax on the sale, then the discount off)', () => {
+  const menu = buildMenuIndex([]);
+  const order = fpOrder({ type: 'pickup', discounts: [{ name: 'Deal', amount: '100', sponsorships: [{ sponsor: 'VENDOR', amount: '100' }] }] });
+  const { record } = buildPosOrder(order, { posId: 1, no: 1, now: Date.now(), menu, cfg: { ...config.foodpanda, priceSource: 'foodpanda', taxRate: 15 } });
+  assert.strictEqual(record.discount, 100);
+  const sale = record.sub;
+  assert.strictEqual(record.total, Math.round((sale - 100 + sale * 0.15) * 100) / 100);
+  assert.deepStrictEqual(record.tax, { rate: 15, sale, tax: Math.round(sale * 15) / 100 });
+  assert.ok(isValidRecord('orders', record));
+});
+check('a discount bigger than the sale stops at the sale', () => {
+  const order = fpOrder({ type: 'pickup', discounts: [{ name: 'Huge', amount: '99999', sponsorships: [{ sponsor: 'VENDOR', amount: '99999' }] }] });
+  const { record } = buildPosOrder(order, { posId: 1, no: 1, menu: buildMenuIndex([]), cfg: { ...config.foodpanda, taxRate: 0 } });
+  assert.strictEqual(record.discount, record.sub);
+  assert.strictEqual(record.total, 0);
+});
+check('our rider gets the address; Foodpanda rider orders get none', () => {
+  assert.strictEqual(addressOf({ flatNumber: '4B', building: 'Plaza 7', number: '12', street: 'Khayaban-e-Ittehad', city: 'Karachi' }), 'Flat 4B, Plaza 7, 12 Khayaban-e-Ittehad, Karachi');
+  assert.strictEqual(addressOf(null), '');
+  const own = buildPosOrder(fpOrder({ type: 'own' }), { posId: 1, no: 1, menu: buildMenuIndex([]), cfg: config.foodpanda }).record;
+  assert.strictEqual(own.fp.ad, undefined);
+  assert.deepStrictEqual(own.fp.adj, [-10, -5, 5, 10]);
+  assert.strictEqual(own.fp.mo, 1);
+});
+check('rider-time steps come from Foodpanda, cleaned; the usual four when none are sent', () => {
+  assert.deepStrictEqual(adjustStepsOf({ preparationTimeAdjustmentInformation: { preparationTimeChangeIntervalsInMinutes: [10, '-5', 0, 5, 'x', 5, 999] } }), [-5, 5, 10]);
+  assert.deepStrictEqual(adjustStepsOf({}), [-10, -5, 5, 10]);
+});
+check("Foodpanda's cancelled list: a full token or its last part matches, nothing short or different", () => {
+  const token = '229385-_-oma_ef801c36-bab0-424b-ad2c-e396a2a16b23';
+  assert.ok(tokenMatches(token, token));
+  assert.ok(tokenMatches(token, 'oma_ef801c36-bab0-424b-ad2c-e396a2a16b23'));
+  assert.ok(tokenMatches(token, 'ef801c36-bab0-424b-ad2c-e396a2a16b23'));
+  assert.ok(!tokenMatches(token, 'b23'));
+  assert.ok(!tokenMatches(token, 'oma_00000000-bab0-424b-ad2c-e396a2a16b23'));
+  assert.ok(!tokenMatches('', 'oma_ef801c36'));
 });
 
 console.log(`\nfoodpanda lib: ${passed} checks passed`);

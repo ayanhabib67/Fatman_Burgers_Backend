@@ -84,6 +84,21 @@ const login = async () => {
   return cached.token;
 };
 
+/** A login that is not kept: the UAT script's wrong-credentials check. Resolves { status, body }. */
+const tryLogin = async ({ username, password, grantType = 'client_credentials' } = {}) => {
+  const form = new URLSearchParams();
+  if (username != null) form.set('username', username);
+  if (password != null) form.set('password', password);
+  if (grantType) form.set('grant_type', grantType);
+  const res = await send(`${cfg().apiBase}/v2/login`, {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: form.toString(),
+  });
+  const body = await readBody(res);
+  if (body && body.access_token) body.access_token = '(received, not shown)';
+  return { status: res.status, body };
+};
+
 const accessToken = async ({ fresh = false } = {}) => {
   if (!fresh && cached.token && Date.now() < cached.until) return cached.token;
   if (!loggingIn) {
@@ -95,28 +110,66 @@ const accessToken = async ({ fresh = false } = {}) => {
 };
 
 /**
- * POSTs JSON (or nothing) to a Foodpanda URL with our token. Renews the token once on 401.
- * Resolves { status, body } for any HTTP answer; throws MiddlewareError when it cannot ask.
+ * Sends JSON (or nothing) to a Foodpanda URL with our token: POST unless method says otherwise.
+ * Renews the token once on 401. Resolves { status, body } for any HTTP answer; throws
+ * MiddlewareError when it cannot ask. `token` replaces ours (only the UAT script's bad-token checks).
  */
-const call = async (url, payload) => {
+const call = async (url, payload, { method = 'POST', token = null } = {}) => {
   if (!allowedUrl(url)) throw new MiddlewareError(`refused callback URL: ${String(url).slice(0, 120)}`);
-  const go = async (token) => {
-    const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
+  const go = async (bearer) => {
+    const headers = { Authorization: `Bearer ${bearer}`, Accept: 'application/json' };
     let body;
     if (payload !== undefined) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(payload);
     }
-    const res = await send(url, { headers, body });
+    const res = await send(url, { method, headers, body });
     return { status: res.status, body: await readBody(res) };
   };
+  if (token) return go(token);
   let out = await go(await accessToken());
   if (out.status === 401) out = await go(await accessToken({ fresh: true }));
   return out;
 };
 
+/* ---- the chain endpoints (open/close the store, order lists, order details) ---- */
+
+const chainUrl = (path, chainCode = cfg().chainCode) => {
+  if (!chainCode) throw new MiddlewareError('FOODPANDA_CHAIN_CODE not set');
+  return `${cfg().apiBase}/v2/chains/${encodeURIComponent(chainCode)}${path}`;
+};
+
+const availabilityUrl = (remoteId, chainCode) => chainUrl(`/remoteVendors/${encodeURIComponent(remoteId)}/availability`, chainCode);
+
+/** Ids of the chain's accepted or cancelled orders in the past hours (1-24), for one remoteId. */
+const orderIds = async ({ status, remoteId = null, hours = 24, chainCode } = {}) => {
+  const q = new URLSearchParams({ status: String(status || '') });
+  if (hours) q.set('pastNumberOfHours', String(hours));
+  if (remoteId) q.set('vendorId', String(remoteId));
+  const out = await call(`${chainUrl('/orders/ids', chainCode)}?${q.toString()}`, undefined, { method: 'GET' });
+  /* the spec names the list orderIdentifiers; Foodpanda's test sheet shows orders */
+  const list = out.body?.orderIdentifiers || out.body?.orders;
+  return { ...out, ids: Array.isArray(list) ? list.map(String) : [] };
+};
+
+/** One order's details as Foodpanda holds them now (status: accepted / cancelled). */
+const orderDetails = (orderId, { chainCode } = {}) =>
+  call(chainUrl(`/orders/${encodeURIComponent(orderId)}`, chainCode), undefined, { method: 'GET' });
+
 const resetTokenCache = () => {
   cached = { token: '', until: 0 };
 };
 
-module.exports = { call, login, accessToken, allowedUrl, MiddlewareError, resetTokenCache };
+module.exports = {
+  call,
+  login,
+  tryLogin,
+  accessToken,
+  allowedUrl,
+  chainUrl,
+  availabilityUrl,
+  orderIds,
+  orderDetails,
+  MiddlewareError,
+  resetTokenCache,
+};

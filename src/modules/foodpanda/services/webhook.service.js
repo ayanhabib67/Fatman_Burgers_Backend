@@ -2,9 +2,11 @@ const FoodpandaOrder = require('../models/FoodpandaOrder');
 const Setting = require('../../pos/models/Setting');
 const pos = require('./pos.service');
 const actions = require('./actions.service');
+const { cancelOrder } = require('./cancel.service');
 const config = require('../../../config');
 const { buildPosOrder } = require('../lib/mapper');
 const { orderTypeOf } = require('../lib/orderType');
+const { outletFor, sameRemoteId } = require('../lib/vendors');
 
 /* What Foodpanda calls on our side (the "plugin API"):
    - a new order (dispatch): check it, keep it, answer within seconds with our remoteOrderId;
@@ -23,11 +25,6 @@ class PluginError extends Error {
 const event = (type, detail = '') => ({
   $push: { events: { $each: [{ at: new Date(), type, detail: String(detail).slice(0, 300) }], $slice: -60 } },
 });
-
-const outletFor = (remoteId) => {
-  const id = String(remoteId || '').trim().toLowerCase();
-  return config.foodpanda.outlets.includes(id) ? id : null;
-};
 
 const checkOrder = (order) => {
   if (!order || typeof order !== 'object' || Array.isArray(order)) return 'body is not an order';
@@ -123,9 +120,83 @@ const dispatch = async (remoteId, order) => {
   return ack(fpo);
 };
 
+/* Foodpanda took an item change: the till's order now matches their updated order. Staff notes and
+   the order's place on the tills (number, time, status) stay as they are. */
+const MOD_FIELDS = ['items', 'sub', 'discount', 'total', 'cogs'];
+const FP_MONEY = ['gt', 'tn', 'vt', 'fee', 'cfc', 'pr', 'disc', 'dv', 'dp', 'd3', 'miss'];
+
+/* "OG Smash Double 2→1, Mint Margarita off": what the kitchen reads on the change */
+const whatChanged = (before = [], after = []) => {
+  const count = (list) => {
+    const m = new Map();
+    list.forEach((it) => m.set(it.n, (m.get(it.n) || 0) + (Number(it.q) || 0)));
+    return m;
+  };
+  const a = count(before);
+  const b = count(after);
+  const bits = [];
+  a.forEach((q, n) => {
+    const now = b.get(n) || 0;
+    if (!now) bits.push(`${n} off`);
+    else if (now !== q) bits.push(`${n} ${q}→${now}`);
+  });
+  b.forEach((q, n) => {
+    if (!a.has(n)) bits.push(`${n} +${q}`);
+  });
+  return bits.join(', ').slice(0, 100) || 'items changed';
+};
+
+const applyModified = async (fpo, updated) => {
+  if (!updated || typeof updated !== 'object' || !Array.isArray(updated.products) || !updated.products.length) {
+    throw new Error('updatedOrder missing');
+  }
+  const [menu, accountId] = await Promise.all([pos.menuFor(fpo.outlet), pos.accountIdFor(fpo.outlet)]);
+  const { record, missing } = buildPosOrder(updated, {
+    posId: fpo.posId,
+    no: fpo.posNo,
+    now: new Date(fpo.createdAt || Date.now()).getTime(),
+    menu,
+    accountId,
+    cfg: config.foodpanda,
+  });
+  let wasTotal = 0;
+  let wasItems = [];
+  await pos.patchOrder(fpo.outlet, fpo.posId, (data) => {
+    wasTotal = data.total;
+    wasItems = Array.isArray(data.items) ? data.items : [];
+    MOD_FIELDS.forEach((k) => {
+      data[k] = record[k];
+    });
+    if (record.tax) data.tax = record.tax;
+    else delete data.tax;
+    const fp = { ...(data.fp || {}) };
+    FP_MONEY.forEach((k) => {
+      if (record.fp[k] === undefined) delete fp[k];
+      else fp[k] = record.fp[k];
+    });
+    delete fp.mod;
+    delete fp.err;
+    data.fp = fp;
+    /* the kitchen's change slip and card say why and what (the till's own edit entry shape) */
+    data.edits = (Array.isArray(data.edits) ? data.edits : [])
+      .concat([{ at: Date.now(), by: 'Foodpanda', why: 'Foodpanda: items changed', was: Number(wasTotal) || 0, now: record.total, d: whatChanged(wasItems, record.items) }])
+      .slice(-20);
+    return data;
+  });
+  await FoodpandaOrder.updateOne(
+    { _id: fpo._id },
+    {
+      $set: { raw: updated, rawOriginal: fpo.rawOriginal || fpo.raw, modifying: null, missingItems: missing },
+      ...event('modified', `${updated.products.length} product line(s)`),
+    }
+  );
+  console.log(`[foodpanda] ${fpo.outlet} #${fpo.posNo} (${fpo.code}) items changed on Foodpanda's side`);
+};
+
 /** Update Order Status (Foodpanda -> us). Returns false when the order is unknown (404). */
 const statusUpdate = async (remoteId, remoteOrderId, body = {}) => {
-  const fpo = await FoodpandaOrder.findOne({ remoteId: String(remoteId), remoteOrderId: String(remoteOrderId) });
+  const found = await FoodpandaOrder.findOne({ remoteOrderId: String(remoteOrderId) });
+  const fpo = found && sameRemoteId(found.remoteId, remoteId) ? found : null;
   if (!fpo) return false;
   const status = String(body.status || '').toUpperCase();
   const message = String(body.message || '').slice(0, 200);
@@ -133,19 +204,22 @@ const statusUpdate = async (remoteId, remoteOrderId, body = {}) => {
 
   switch (status) {
     case 'ORDER_CANCELLED': {
-      if (fpo.status !== 'cancelled') {
-        await FoodpandaOrder.updateOne({ _id: fpo._id }, { $set: { status: 'cancelled', pending: null } });
-        console.log(`[foodpanda] ${fpo.outlet} #${fpo.posNo} (${fpo.code}) cancelled by Foodpanda`);
-      }
-      /* voidOrder does nothing for an order already voided, so a repeat of this call is safe */
+      /* a repeat of this call is safe */
       try {
-        await pos.voidOrder(fpo.outlet, fpo.posId, `Foodpanda cancelled${message ? `: ${message}` : ''}`, { st: 'cancelled' });
+        await cancelOrder(fpo, { source: 'foodpanda', message });
       } catch (err) {
         console.error(`[foodpanda] ${fpo.code} cancelled but the till void failed: ${err.message}`);
         throw err; /* 500: Foodpanda sends it again */
       }
       break;
     }
+    case 'PRODUCT_ORDER_MODIFICATION_SUCCESSFUL':
+      await applyModified(fpo, body.updatedOrder); /* a failure answers 500: Foodpanda sends it again */
+      break;
+    case 'PRODUCT_ORDER_MODIFICATION_FAILED':
+      await FoodpandaOrder.updateOne({ _id: fpo._id }, { $set: { modifying: null, lastError: `item change refused: ${message}` } });
+      await pos.setFp(fpo.outlet, fpo.posId, { mod: undefined, err: `Foodpanda refused the item change: ${message || 'no reason given'}`.slice(0, 160) });
+      break;
     case 'ORDER_PICKED_UP':
       if (fpo.status !== 'cancelled') {
         await FoodpandaOrder.updateOne({ _id: fpo._id }, { $set: { status: 'picked_up' } });
@@ -162,7 +236,7 @@ const statusUpdate = async (remoteId, remoteOrderId, body = {}) => {
       await pos.setFp(fpo.outlet, fpo.posId, { wait: undefined });
       break;
     default:
-      /* product modification results and anything new: kept in the order's events */
+      /* anything new: kept in the order's events */
       break;
   }
   return true;

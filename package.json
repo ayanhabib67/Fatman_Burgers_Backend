@@ -17,6 +17,7 @@
     "test:foodpanda:lib": "node src/modules/foodpanda/tests/lib.test.js",
     "test:foodpanda:flow": "node --no-deprecation src/modules/foodpanda/tests/flow.test.js",
     "foodpanda:menu-codes": "node src/scripts/foodpanda-menu-codes.js",
+    "foodpanda:uat": "node src/scripts/foodpanda-uat.js",
     "zk:test": "node src/scripts/zk-test.js"
   },
   "keywords": [

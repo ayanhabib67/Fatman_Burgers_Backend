@@ -9,7 +9,8 @@ process.env.FOODPANDA_ENABLED = 'true';
 process.env.FOODPANDA_PLUGIN_SECRET = 'test-plugin-secret';
 process.env.FOODPANDA_USERNAME = 'test-user';
 process.env.FOODPANDA_PASSWORD = 'test-pass';
-process.env.FOODPANDA_OUTLETS = 'fatman';
+/* Foodpanda's test store calls with its own remoteId (POS123); "fatman" is the name-as-remoteId form */
+process.env.FOODPANDA_OUTLETS = 'fatman,POS123:fatman';
 process.env.FOODPANDA_ALLOWED_IPS = '';
 process.env.FOODPANDA_AUTO_ACCEPT = 'false';
 
@@ -29,6 +30,7 @@ const Record = require('../../pos/models/Record');
 const Device = require('../../pos/models/Device');
 const FoodpandaOrder = require('../models/FoodpandaOrder');
 const actions = require('../services/actions.service');
+const sweep = require('../services/sweep.service');
 const client = require('../services/middlewareClient');
 const { sha } = require('../../../shared/utils/crypto');
 const { middlewareJwt, fpOrder } = require('./fixtures');
@@ -67,6 +69,10 @@ const fakeServer = http.createServer((req, res) => {
     }
     fake.calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
     const next = fake.script.shift() || { status: 200, body: { message: 'Order status successfully changed.' } };
+    if (next.status === 204) {
+      res.writeHead(204);
+      return res.end();
+    }
     res.writeHead(next.status, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(next.body || {}));
   });
@@ -354,6 +360,257 @@ const run = async () => {
     assert.strictEqual(nos.length, 6);
     const next = await rpc('pos_order_no', { token: TILL });
     assert.strictEqual(next.no, Math.max(...nos) + 1);
+  });
+
+
+  /* ================= UAT additions (Dec 2026) ================= */
+  const Setting = require('../../pos/models/Setting');
+  const voidedOf = async (posId) => (await Record.findOne({ kind: 'voided', id: String(posId) }).lean())?.data;
+  const dispatchTo = async (remote, order) => {
+    const r = await plugin('POST', `/order/${remote}`, order);
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    return Number(r.body.remoteResponse.remoteOrderId);
+  };
+
+  /* ---- Foodpanda's own remoteId ---- */
+  await step('remoteId POS123 feeds outlet fatman; status calls match it in any case', async () => {
+    const o = fpOrder({ type: 'pickup', base: FAKE });
+    const id = await dispatchTo('POS123', o);
+    const f = await FoodpandaOrder.findOne({ token: o.token }).lean();
+    assert.strictEqual(f.outlet, 'fatman');
+    assert.strictEqual(f.remoteId, 'POS123');
+    assert.ok(await tillOrder(id), 'on the fatman tills');
+    const r = await plugin('PUT', `/remoteId/pos123/remoteOrder/${id}/posOrderStatus`, { status: 'ORDER_CANCELLED', message: 'test over' });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(await tillOrder(id), undefined);
+    const wrong = await plugin('PUT', `/remoteId/fatman-x/remoteOrder/${id}/posOrderStatus`, { status: 'ORDER_PICKED_UP' });
+    assert.strictEqual(wrong.status, 404, 'another remoteId does not reach this order');
+  });
+
+  /* ---- cancelled without a word to us ---- */
+  await step('not answered by its expiry: cleared off the tills by the worker', async () => {
+    const o = fpOrder({ type: 'own', base: FAKE, expiresInMs: -2 * 60000 });
+    const id = await dispatchTo('POS123', o);
+    assert.ok(await tillOrder(id));
+    assert.strictEqual(await sweep.expireUnanswered(), 1);
+    const f = await FoodpandaOrder.findOne({ token: o.token }).lean();
+    assert.strictEqual(f.status, 'cancelled');
+    assert.strictEqual(f.cancelReason, 'expired');
+    const v = await voidedOf(id);
+    assert.ok(v.reason.includes('not answered in time'));
+    assert.strictEqual(v.fp.st, 'cancelled');
+    assert.strictEqual(await tillOrder(id), undefined);
+    assert.strictEqual(await sweep.expireUnanswered(), 0, 'once only');
+  });
+  await step('an order still inside its time is not touched', async () => {
+    const o = fpOrder({ type: 'own', base: FAKE });
+    const id = await dispatchTo('POS123', o);
+    assert.strictEqual(await sweep.expireUnanswered(), 0);
+    assert.strictEqual((await tillOrder(id)).fp.st, 'new');
+    await rpc('pos_fp', { token: TILL, id, action: 'reject', reason: 'TEST_ORDER' });
+  });
+  await step('accept answered 409 CANCELLED: the order leaves the tills, no retries', async () => {
+    const o = fpOrder({ type: 'own', base: FAKE });
+    const id = await dispatchTo('POS123', o);
+    fake.script.push({ status: 409, body: { code: 'INVALID_REQUEST', message: 'Changing order to state ACCEPTED not allowed.', currentState: 'CANCELLED' } });
+    const r = await rpc('pos_fp', { token: TILL, id, action: 'accept' });
+    assert.strictEqual(r.st, 'cancelled');
+    const f = await FoodpandaOrder.findOne({ token: o.token }).lean();
+    assert.strictEqual(f.pending, null);
+    assert.strictEqual(f.cancelReason, 'conflict');
+    assert.ok((await voidedOf(id)).reason.includes('already cancelled'));
+  });
+  await step('cancelled by customer care before we answered: found on their list, voided', async () => {
+    config.foodpanda.chainCode = 'TEST_CHAIN';
+    const o = fpOrder({ type: 'own', base: FAKE, token: `229385-_-oma_${require('crypto').randomUUID()}` });
+    const id = await dispatchTo('POS123', o);
+    const bare = o.token.split('-_-')[1];
+    fake.script.push({ status: 200, body: { orderIdentifiers: ['oma_00000000-unrelated-0000', bare], count: 2 } });
+    const before = fake.calls.length;
+    assert.strictEqual(await sweep.sweepCancelled({ force: true }), 1);
+    const call = fake.calls[before];
+    assert.strictEqual(call.method, 'GET');
+    assert.ok(call.url.startsWith('/v2/chains/TEST_CHAIN/orders/ids?'), call.url);
+    assert.ok(/status=cancelled/.test(call.url) && /vendorId=fatman|vendorId=POS123/.test(call.url), call.url);
+    assert.strictEqual((await FoodpandaOrder.findOne({ token: o.token }).lean()).cancelReason, 'swept');
+    assert.strictEqual(await tillOrder(id), undefined);
+    assert.strictEqual(await sweep.sweepCancelled(), 0, 'not again within the minute');
+  });
+  await step('the list is not asked for when the store has no open order', async () => {
+    const saved = config.foodpanda.vendors;
+    config.foodpanda.vendors = [{ remoteId: 'EMPTY1', outlet: 'quiet_outlet' }];
+    const before = fake.calls.length;
+    sweep.resetSweepClock();
+    await sweep.sweepCancelled({ force: true });
+    config.foodpanda.vendors = saved;
+    assert.strictEqual(fake.calls.length, before);
+  });
+
+  /* ---- money and the details a rider and the receipt need ---- */
+  await step('discounts: the shop-funded part comes off the sale; tax as the till works it', async () => {
+    const o = fpOrder({
+      type: 'vendor',
+      base: FAKE,
+      discounts: [
+        { name: 'Burger Week', amount: '200.00', sponsorships: [{ sponsor: 'VENDOR', amount: '150' }, { sponsor: 'PLATFORM', amount: '50' }] },
+        { name: 'Voucher', amount: '100', sponsorships: [{ sponsor: 'PLATFORM', amount: '100' }] },
+      ],
+    });
+    o.products[0].remoteCode = String(og._id);
+    const id = await dispatchTo('POS123', o);
+    const t = await tillOrder(id);
+    assert.strictEqual(t.discount, 150);
+    assert.strictEqual(t.total, Math.round((t.sub - 150 + t.sub * 0.15) * 100) / 100, `total ${t.total} for sub ${t.sub}`);
+    assert.strictEqual(t.fp.dv, 150);
+    assert.strictEqual(t.fp.dp, 150);
+    assert.strictEqual(t.fp.disc.length, 2);
+    assert.strictEqual(t.fp.gt, 2900);
+    assert.strictEqual(t.fp.pt, 'Online payment');
+    assert.strictEqual(t.fp.ps, 'paid');
+    assert.strictEqual(t.fp.ph, '+92 300 0000000');
+    assert.strictEqual(t.fp.di, 'Ring twice, no cutlery');
+    assert.ok(t.fp.ad.includes('Plaza 7') && t.fp.ad.includes('1 Main Blvd'), t.fp.ad);
+    assert.strictEqual(t.fp.cc, 'Please hurry, I am hungry');
+    assert.strictEqual(t.items[0].fpid, 'P1');
+    assert.strictEqual(t.fp.adj, undefined, 'no rider time to move on our own delivery');
+    await rpc('pos_fp', { token: TILL, id, action: 'reject', reason: 'TEST_ORDER' });
+  });
+
+  /* ---- moving the Foodpanda rider's time ---- */
+  await step('accept with +5: Foodpanda gets the new pickup time first, then the accept', async () => {
+    const o = fpOrder({ type: 'own', base: FAKE });
+    const id = await dispatchTo('POS123', o);
+    const t = await tillOrder(id);
+    assert.deepStrictEqual(t.fp.adj, [-10, -5, 5, 10]);
+    const want = new Date(Date.parse(o.delivery.riderPickupTime) + 5 * 60000).toISOString();
+    const before = fake.calls.length;
+    fake.script.push({ status: 204, body: null }, { status: 200, body: { message: 'Order status successfully changed.' } });
+    const r = await rpc('pos_fp', { token: TILL, id, action: 'accept', adjust: 5 });
+    assert.strictEqual(r.st, 'accepted', JSON.stringify(r));
+    const [adj, acc] = fake.calls.slice(before);
+    assert.strictEqual(adj.url, `/v2/orders/${o.token}/adjust-preparation-time`);
+    assert.deepStrictEqual(adj.body, { expectedPickupAt: want });
+    assert.strictEqual(acc.body.status, 'order_accepted');
+    assert.strictEqual(acc.body.acceptanceTime, want, 'accepted for the moved time');
+    assert.strictEqual((await tillOrder(id)).fp.ra, want);
+    const calls = fake.calls.length;
+    assert.strictEqual((await rpc('pos_fp', { token: TILL, id, action: 'adjust', minutes: -5 })).error, 'status', 'not after accepting (6.1.1)');
+    assert.strictEqual(fake.calls.length, calls, 'nothing sent to Foodpanda');
+  });
+  await step('a step Foodpanda did not offer is refused here; their refusal stops the accept', async () => {
+    const o = fpOrder({ type: 'own', base: FAKE });
+    const id = await dispatchTo('POS123', o);
+    assert.strictEqual((await rpc('pos_fp', { token: TILL, id, action: 'accept', adjust: 7 })).error, 'minutes');
+    fake.script.push({ status: 400, body: { code: 'PREPARATION_TIME_EXCEEDS_ALLOWED_MAX_TIME', message: 'too late' } });
+    const r = await rpc('pos_fp', { token: TILL, id, action: 'accept', adjust: 10 });
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.message, 'later than Foodpanda allows');
+    assert.strictEqual((await FoodpandaOrder.findOne({ token: o.token }).lean()).status, 'new', 'not accepted');
+    assert.strictEqual((await rpc('pos_fp', { token: TILL, id, action: 'adjust', minutes: -10 })).ok, true, 'adjust on its own');
+    await rpc('pos_fp', { token: TILL, id, action: 'reject', reason: 'TEST_ORDER' });
+  });
+
+  /* ---- changing items after accepting ---- */
+  const om = fpOrder({ type: 'own', base: FAKE });
+  om.products[0].remoteCode = String(og._id);
+  const idm = await dispatchTo('POS123', om);
+  await rpc('pos_fp', { token: TILL, id: idm, action: 'accept' });
+  await step('item change: only fewer, only known products', async () => {
+    assert.strictEqual((await rpc('pos_fp', { token: TILL, id: idm, action: 'modify', changes: [{ fpid: 'P1', q: 2 }] })).error, 'bad_request');
+    assert.strictEqual((await rpc('pos_fp', { token: TILL, id: idm, action: 'modify', changes: [{ fpid: 'NOPE', q: 0 }] })).error, 'bad_request');
+    assert.strictEqual(
+      (await rpc('pos_fp', { token: TILL, id: idm, action: 'modify', changes: [{ fpid: 'P1', q: 0 }, { fpid: 'P2', q: 0 }] })).error,
+      'all_removed'
+    );
+    assert.strictEqual((await rpc('pos_fp', { token: WAITER, id: idm, action: 'modify', changes: [{ fpid: 'P1', q: 1 }] })).error, 'role');
+  });
+  await step('item change sent (202); a second waits for Foodpanda\'s answer', async () => {
+    const before = fake.calls.length;
+    fake.script.push({ status: 202, body: { message: 'Order modification request has been accepted.' } });
+    const r = await rpc('pos_fp', { token: TILL, id: idm, action: 'modify', changes: [{ fpid: 'P1', q: 1 }] });
+    assert.strictEqual(r.mod, 'sent', JSON.stringify(r));
+    const c = fake.calls[before];
+    assert.strictEqual(c.url, `/v2/order/${om.token}/modifications/product`);
+    assert.deepStrictEqual(c.body, {
+      modifications: { products: [{ id: 'P1', remoteCode: String(og._id), quantity: '1', modification: { type: 'CHANGE', properties: ['quantity'] } }] },
+    });
+    assert.strictEqual((await tillOrder(idm)).fp.mod, 'sent');
+    assert.strictEqual((await rpc('pos_fp', { token: TILL, id: idm, action: 'modify', changes: [{ fpid: 'P2', q: 0 }] })).error, 'busy');
+  });
+  await step('Foodpanda confirms with the updated order: the tills show the new items and total', async () => {
+    const before = await tillOrder(idm);
+    const updated = JSON.parse(JSON.stringify(om));
+    updated.products[0].quantity = '1';
+    updated.products[0].paidPrice = '1824.00';
+    const r = await plugin('PUT', `/remoteId/POS123/remoteOrder/${idm}/posOrderStatus`, { status: 'PRODUCT_ORDER_MODIFICATION_SUCCESSFUL', message: '', updatedOrder: updated });
+    assert.strictEqual(r.status, 200);
+    const t = await tillOrder(idm);
+    assert.strictEqual(t.items[0].q, 1);
+    assert.ok(t.total < before.total, `${t.total} < ${before.total}`);
+    assert.strictEqual(t.fp.mod, undefined);
+    assert.strictEqual(t.fp.st, 'accepted', 'still accepted');
+    assert.strictEqual(t.no, before.no);
+    assert.strictEqual(t.edits[t.edits.length - 1].why, 'Foodpanda: items changed');
+    const f = await FoodpandaOrder.findOne({ token: om.token }).lean();
+    assert.strictEqual(f.modifying, null);
+    assert.strictEqual(f.raw.products[0].quantity, '1');
+    assert.strictEqual(f.rawOriginal.products[0].quantity, '2');
+  });
+  await step('Foodpanda refuses a change: the till is told why', async () => {
+    fake.script.push({ status: 202, body: {} });
+    await rpc('pos_fp', { token: TILL, id: idm, action: 'modify', changes: [{ fpid: 'P2', q: 0 }] });
+    const r = await plugin('PUT', `/remoteId/POS123/remoteOrder/${idm}/posOrderStatus`, { status: 'PRODUCT_ORDER_MODIFICATION_FAILED', message: 'PARTIAL_REMOVAL_NOT_ALLOWED' });
+    assert.strictEqual(r.status, 200);
+    const t = await tillOrder(idm);
+    assert.ok(t.fp.err.includes('PARTIAL_REMOVAL_NOT_ALLOWED'));
+    assert.strictEqual(t.fp.mod, undefined);
+    assert.strictEqual(t.items.length, 2, 'items unchanged');
+    assert.strictEqual((await FoodpandaOrder.findOne({ token: om.token }).lean()).modifying, null);
+  });
+
+  /* ---- opening and closing the store on Foodpanda ---- */
+  const PLATFORM = {
+    availabilityState: 'OPEN',
+    availabilityStates: ['CLOSED_UNTIL', 'OPEN'],
+    changeable: true,
+    closingMinutes: [120, 60, 30],
+    closingReasons: ['OTHER', 'TOO_BUSY_KITCHEN'],
+    platformId: '61',
+    platformKey: 'FP_PK',
+    platformRestaurantId: 'sfb1',
+    platformType: 'FOODORA',
+  };
+  await step('store state: asked again after a 204, shown per platform', async () => {
+    fake.script.push({ status: 204, body: null }, { status: 200, body: [PLATFORM] });
+    const r = await rpc('pos_fp', { token: TILL, action: 'avail' });
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    assert.strictEqual(r.platforms[0].state, 'OPEN');
+    assert.deepStrictEqual(r.platforms[0].minutes, [30, 60, 120]);
+  });
+  await step('close for 60 minutes: the PUT carries Foodpanda\'s own keys; who did it is kept', async () => {
+    const before = fake.calls.length;
+    fake.script.push({ status: 200, body: [PLATFORM] }, { status: 200, body: {} }, { status: 200, body: [{ ...PLATFORM, availabilityState: 'CLOSED_UNTIL', closedUntil: '2026-12-17T15:00:00Z' }] });
+    const r = await rpc('pos_fp', { token: TILL, action: 'avail_set', state: 'CLOSED_UNTIL', minutes: 60, reason: 'TOO_BUSY_KITCHEN', by: 'Atif' });
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    const put = fake.calls.slice(before).find((c) => c.method === 'PUT');
+    assert.strictEqual(put.url, '/v2/chains/TEST_CHAIN/remoteVendors/fatman/availability');
+    assert.deepStrictEqual(put.body, { availabilityState: 'CLOSED_UNTIL', platformKey: 'FP_PK', platformRestaurantId: 'sfb1', closedReason: 'TOO_BUSY_KITCHEN', closingMinutes: 60 });
+    assert.strictEqual(r.platforms[0].state, 'CLOSED_UNTIL');
+    assert.strictEqual(r.last.by, 'Atif');
+    assert.strictEqual((await Setting.findOne({ key: 'fp_availability_set:fatman' }).lean()).value.minutes, 60);
+  });
+  await step('a closing time Foodpanda does not offer is not sent; waiters cannot open or close', async () => {
+    const before = fake.calls.length;
+    fake.script.push({ status: 200, body: [PLATFORM] }, { status: 200, body: [PLATFORM] });
+    const r = await rpc('pos_fp', { token: TILL, action: 'avail_set', state: 'CLOSED_UNTIL', minutes: 45 });
+    assert.strictEqual(r.ok, false);
+    assert.ok(r.message.includes('45'));
+    assert.ok(!fake.calls.slice(before).some((c) => c.method === 'PUT'));
+    assert.strictEqual((await rpc('pos_fp', { token: WAITER, action: 'avail_set', state: 'OPEN' })).error, 'role');
+  });
+  await step('no chain code: the till is told, nothing is called', async () => {
+    config.foodpanda.chainCode = '';
+    assert.strictEqual((await rpc('pos_fp', { token: TILL, action: 'avail' })).error, 'no_chain');
   });
 
   await new Promise((r) => appServer.close(r));

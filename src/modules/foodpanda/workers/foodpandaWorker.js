@@ -1,8 +1,10 @@
 const actions = require('../services/actions.service');
 const webhook = require('../services/webhook.service');
+const sweep = require('../services/sweep.service');
 
-/* Every few seconds: send the status updates that are due (retries), and put on the tills any
-   order that was kept but could not be written when it came in. */
+/* Every few seconds: send the status updates that are due (retries), put on the tills any order
+   that was kept but could not be written when it came in, and clear off the tills orders that
+   Foodpanda cancelled without telling us (not answered in time; once a minute, their cancelled list). */
 
 let timer = null;
 let running = false;
@@ -13,6 +15,8 @@ const tick = async () => {
   try {
     await actions.processDue();
     await webhook.retryUnwritten();
+    await sweep.expireUnanswered();
+    await sweep.sweepCancelled();
   } catch (err) {
     console.error('[foodpanda-worker]', err?.message || err);
   } finally {
