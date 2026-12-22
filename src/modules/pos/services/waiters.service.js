@@ -57,7 +57,8 @@ const setWaiterPin = async (p = {}) => {
   if (!person) return { ok: false, error: 'not_found' };
 
   /* a changed or removed PIN ends that waiter's sign-ins at once */
-  const signOut = () => Device.updateMany({ outlet, role: 'waiter', staffId: personId, revoked: false }, { $set: { revoked: true } });
+  const signOut = () =>
+    Device.updateMany({ outlet, role: 'waiter', staffId: personId, revoked: false, account: { $in: ['', null] } }, { $set: { revoked: true } });
 
   if (p.off === true) {
     await WaiterPin.updateOne({ outlet, personId }, { $set: { active: false } });

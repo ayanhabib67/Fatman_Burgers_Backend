@@ -44,6 +44,7 @@ const publicEmployee = (doc, settings) => {
   const obj = doc.toObject ? doc.toObject() : { ...doc };
   delete obj.portalPasswordHash;
   delete obj.attendancePrivileges;
+  delete obj.access;
   const today = toLocalDateString(new Date(), settings?.timezone || 'Asia/Karachi');
   obj.onProbation = isOnProbation(obj, today);
   obj.probationEndsOn = obj.probationEndedOn || (obj.joiningDate ? probationEndDate(obj.joiningDate) : null);
@@ -54,6 +55,12 @@ const assertAdmin = (actor) => {
   if (actor?.hrRole !== 'admin') {
     throw new AppError('Admin required', 403);
   }
+};
+
+/* A sign-in (email, password, permissions) is given on the Department permissions page only, never here:
+   someone who may edit staff must not be able to hand out rights, or take the super admin's away. */
+const assertNotSuperAdmin = (employee) => {
+  if (employee.hrRole === 'admin') throw new AppError('The super admin cannot be switched off or removed', 400);
 };
 
 const scopeDepartmentFilter = (actor, requestedDepartmentId) => {
@@ -201,12 +208,6 @@ const createEmployee = async (actor, payload) => {
     throw new AppError('Remaining leave cannot exceed entitlement', 400);
   }
 
-  const bcrypt = require('bcryptjs');
-  let portalPasswordHash = null;
-  if (payload.portalPassword) {
-    portalPasswordHash = await bcrypt.hash(String(payload.portalPassword), 10);
-  }
-
   try {
     const employee = await Employee.create({
       employeeNumber,
@@ -218,9 +219,8 @@ const createEmployee = async (actor, payload) => {
       displayName,
       designation: String(payload.designation || '').trim(),
       department: dept?._id || null,
-      hrRole: ['admin', 'pos'].includes(payload.hrRole) ? payload.hrRole : 'employee',
+      hrRole: 'employee',
       allDepartments: false,
-      workEmail: payload.workEmail ? String(payload.workEmail).trim().toLowerCase() : null,
       phone: String(payload.phone || '').trim(),
       gender: String(payload.gender || '').trim(),
       cnic: String(payload.cnic || '').trim(),
@@ -246,7 +246,6 @@ const createEmployee = async (actor, payload) => {
       leaveEntitlement: entitlement,
       leaveRemaining: remaining,
       probationEndedOn: payload.probationEndedOn || null,
-      portalPasswordHash,
     });
 
     await writeAudit({
@@ -334,19 +333,6 @@ const updateEmployee = async (actor, id, payload) => {
   }
   setStr('probationEndedOn', payload.probationEndedOn);
 
-  if (payload.workEmail !== undefined) {
-    employee.workEmail = payload.workEmail
-      ? String(payload.workEmail).trim().toLowerCase()
-      : null;
-    changes.push('workEmail');
-  }
-
-  if (payload.hrRole) {
-    employee.hrRole = ['admin', 'pos'].includes(payload.hrRole)
-      ? payload.hrRole
-      : 'employee';
-    changes.push('hrRole');
-  }
   employee.allDepartments = false;
   if (payload.departmentId !== undefined) {
     if (!payload.departmentId) {
@@ -421,12 +407,6 @@ const updateEmployee = async (actor, id, payload) => {
     changes.push('duty');
   }
 
-  if (payload.portalPassword) {
-    const bcrypt = require('bcryptjs');
-    employee.portalPasswordHash = await bcrypt.hash(String(payload.portalPassword), 10);
-    changes.push('portalPassword');
-  }
-
   try {
     await employee.save();
   } catch (err) {
@@ -463,6 +443,7 @@ const setStatus = async (actor, id, status) => {
   const settings = await getSettings();
   const employee = await Employee.findOne({ _id: id, deletedAt: null });
   if (!employee) throw new AppError('Employee not found', 404);
+  if (status !== 'active') assertNotSuperAdmin(employee);
 
   employee.status = status;
   await employee.save();
@@ -479,6 +460,7 @@ const softRemove = async (actor, id) => {
   assertAdmin(actor);
   const employee = await Employee.findOne({ _id: id, deletedAt: null });
   if (!employee) throw new AppError('Employee not found', 404);
+  assertNotSuperAdmin(employee);
 
   employee.deletedAt = new Date();
   employee.status = 'inactive';

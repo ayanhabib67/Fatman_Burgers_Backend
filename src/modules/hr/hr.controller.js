@@ -1,4 +1,5 @@
 const asyncHandler = require('../../shared/utils/asyncHandler');
+const AppError = require('../../shared/errors/AppError');
 const ApiResponse = require('../../shared/utils/ApiResponse');
 const authService = require('./services/auth.service');
 const departmentService = require('./services/department.service');
@@ -88,13 +89,18 @@ const assignShift = asyncHandler(async (req, res) => {
   return ApiResponse.success(res, item, 'Shift assigned');
 });
 
+/* what the Attendance, Leave, Overtime and Corrections pages need of a person; the rest is for Staff */
+const PRIVATE = ['cnic', 'phone', 'dateOfBirth', 'workEmail', 'gender', 'lastPortalLoginAt'];
+
 const listEmployees = asyncHandler(async (req, res) => {
   const data = await employeeService.listEmployees(req.hrUser, req.query);
+  if (!req.hrUser.can('hr.staff')) data.items.forEach((e) => PRIVATE.forEach((k) => delete e[k]));
   return ApiResponse.success(res, data);
 });
 
 const getEmployee = asyncHandler(async (req, res) => {
   const data = await employeeService.getEmployee(req.hrUser, req.params.id);
+  if (!req.hrUser.can('hr.staff') && String(req.hrUser._id) !== String(req.params.id)) PRIVATE.forEach((k) => delete data[k]);
   return ApiResponse.success(res, data);
 });
 
@@ -209,6 +215,11 @@ const rebuildAttendanceDay = asyncHandler(async (req, res) => {
 const listAttendance = asyncHandler(async (req, res) => {
   const filter = {};
   if (req.query.employeeId) filter.employee = req.query.employeeId;
+  if (req.hrUser.hrRole !== 'admin') {
+    // without the permission: only their own days
+    if (filter.employee && String(filter.employee) !== String(req.hrUser._id)) throw new AppError('You do not have permission for this', 403);
+    filter.employee = req.hrUser._id;
+  }
   if (req.query.from && req.query.to) {
     filter.workDate = { $gte: req.query.from, $lte: req.query.to };
   } else if (req.query.workDate) {
@@ -308,6 +319,9 @@ const listLeaves = asyncHandler(async (req, res) => {
 
 const getLeave = asyncHandler(async (req, res) => {
   const data = await leaveService.getLeave(req.params.id);
+  if (req.hrUser.hrRole !== 'admin' && String(data.employee?._id) !== String(req.hrUser._id)) {
+    throw new AppError('You do not have permission for this', 403);
+  }
   return ApiResponse.success(res, data);
 });
 

@@ -8,6 +8,7 @@ const kitchenService = require('./services/kitchen.service');
 const menuService = require('./services/menu.service');
 const uploadService = require('./services/upload.service');
 const gasService = require('./services/gas.service');
+const reviewService = require('./services/review.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -15,6 +16,9 @@ const payload = (req) => {
   }
   return req.body || {};
 };
+
+/* the caller's address: nginx puts the real one in X-Real-IP (a caller can write its own X-Forwarded-For) */
+const callerIp = (req) => req.get('x-real-ip') || req.socket.remoteAddress || '';
 
 const rpcOk = (res, data) => res.status(200).json(data);
 
@@ -26,8 +30,13 @@ const getMenu = asyncHandler(async (req, res) => {
   return rpcOk(res, { ok: true, ...data });
 });
 
+/* The menu and the photo store had no login until 22 Dec 2026: anyone could change prices or upload. */
+const deviceFor = async (p) => authService.findActiveDevice(p?.token);
+const refuse = (res, status, error, message) => res.status(status).json({ ok: false, error, message });
+
 const seedMenu = asyncHandler(async (req, res) => {
   const p = payload(req);
+  if ((await deviceFor(p))?.role !== 'owner') return refuse(res, 401, 'auth', 'Sign in as the owner first');
   const data = await menuService.seedOutlet(p.outlet || req.query.outlet || 'fatman', {
     force: Boolean(p.force || req.query.force === 'true'),
   });
@@ -36,6 +45,8 @@ const seedMenu = asyncHandler(async (req, res) => {
 
 const upsertMenuItem = asyncHandler(async (req, res) => {
   const p = payload(req);
+  const device = await deviceFor(p);
+  if (device?.role !== 'owner' || !device.can('pos.deals.edit')) return refuse(res, 401, 'auth', 'Sign in as the owner first');
   const item = await menuService.upsertItem(p.outlet || req.query.outlet || 'fatman', p);
   return rpcOk(res, { ok: true, item });
 });
@@ -55,10 +66,26 @@ const sync = asyncHandler(async (req, res) => {
   return rpcOk(res, data);
 });
 
-const setPin = asyncHandler(async (req, res) => {
-  const data = await authService.setPinFromOwner(payload(req) || {});
-  return rpcOk(res, data);
-});
+/*
+ * What a call needs, for someone signed in with their own email (access/catalogue.js). A PIN sign-in
+ * passes here and meets the role checks in the services, as before. Calls not listed are open to every
+ * signed-in device, or check their own rights (pos_sync, record by record).
+ */
+const NEEDS = {
+  pos_history: () => ['pos.today'],
+  pos_today: () => ['pos.today'],
+  pos_credit_unlock: () => ['counter.credit', 'pos.credit'],
+  pos_credit_month: () => ['counter.credit', 'pos.credit'],
+  pos_deals: () => ['pos.deals'],
+  pos_deal_save: () => ['pos.deals.edit'],
+  pos_deal_active: () => ['pos.deals.onoff'],
+  pos_waiters: () => ['pos.settings'],
+  pos_waiter_pin: () => ['pos.settings.waiters'],
+  pos_kitchen_set: () => ['pos.settings.printer'],
+  pos_gas_report: () => ['pos.gas'],
+  pos_reviews: () => ['pos.reviews'],
+  pos_set_pin: (p) => [p.role === 'credit' ? 'pos.credit.pin' : 'pos.settings.pins'],
+};
 
 /**
  * Supabase-compatible dispatcher:
@@ -68,11 +95,20 @@ const rpcDispatch = asyncHandler(async (req, res) => {
   const fn = String(req.params.fn || '');
   const p = payload(req);
 
+  if (NEEDS[fn] && p?.token) {
+    const device = await deviceFor(p);
+    if (device && !device.can(...NEEDS[fn](p))) return rpcOk(res, { ok: false, error: 'not_allowed' });
+  }
+
   switch (fn) {
     case 'pos_ping':
       return rpcOk(res, await authService.ping());
     case 'pos_login':
       return rpcOk(res, await authService.login(p || {}));
+    case 'pos_sign_in':
+      return rpcOk(res, await authService.signIn(p || {}));
+    case 'pos_sign_in_ways': // public: does this till still take the Counter and Waiter PINs?
+      return rpcOk(res, await authService.signInWays(p || {}));
     case 'pos_owner_login':
       return rpcOk(res, await authService.ownerLogin(p || {}));
     case 'pos_sync':
@@ -109,6 +145,12 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await gasService.live(p || {}));
     case 'pos_gas_report':
       return rpcOk(res, await gasService.report(p || {}));
+    case 'review_open': // public: the page behind the receipt's QR code
+      return rpcOk(res, await reviewService.open(p || {}, callerIp(req)));
+    case 'review_send': // public
+      return rpcOk(res, await reviewService.send(p || {}, callerIp(req)));
+    case 'pos_reviews':
+      return rpcOk(res, await reviewService.list(p || {}));
     case 'pos_set_pin':
       return rpcOk(res, await authService.setPinFromOwner(p || {}));
     case 'pos_menu':
@@ -128,8 +170,15 @@ const rpcDispatch = asyncHandler(async (req, res) => {
   }
 });
 
+/* the bank slips' photos at day close */
+const mayUpload = async (p) => {
+  const device = await deviceFor(p);
+  return Boolean(device) && device.role !== 'waiter' && device.can('counter.till.close', 'pos.days.close');
+};
+
 const uploadImage = asyncHandler(async (req, res) => {
   const p = payload(req) || {};
+  if (!(await mayUpload(p))) return refuse(res, 401, 'auth', 'Sign in on the till first');
   const data = await uploadService.uploadImageDataUrl(p.image || p.dataUrl, {
     folder: p.folder || 'fatman/transfers',
   });
@@ -138,6 +187,7 @@ const uploadImage = asyncHandler(async (req, res) => {
 
 const deleteImage = asyncHandler(async (req, res) => {
   const p = payload(req) || {};
+  if (!(await mayUpload(p))) return refuse(res, 401, 'auth', 'Sign in on the till first');
   const data = await uploadService.deleteImage(p.publicId || p.url || p.image);
   return rpcOk(res, { ok: true, ...data });
 });
@@ -146,7 +196,6 @@ module.exports = {
   ping,
   login,
   sync,
-  setPin,
   getMenu,
   seedMenu,
   upsertMenuItem,

@@ -16,7 +16,7 @@ const employeeAuditSchema = new mongoose.Schema(
     actorName: { type: String, default: 'system' },
     action: {
       type: String,
-      enum: ['create', 'edit', 'activate', 'deactivate', 'remove'],
+      enum: ['create', 'edit', 'activate', 'deactivate', 'remove', 'access'],
       required: true,
     },
     summary: { type: String, required: true },

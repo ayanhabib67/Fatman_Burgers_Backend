@@ -7,6 +7,9 @@ const deviceSchema = new mongoose.Schema(
     /* a waiter tablet signs in as one waiter, with their own PIN: every order it sends carries that name */
     staffId: { type: String, default: '' },
     staffName: { type: String, default: '', maxlength: 40 },
+    /* signed in with an email (22 Dec 2026): whose, and their access version then. Empty: a PIN */
+    account: { type: String, default: '', index: true },
+    accessVer: { type: Number, default: 0 },
     outlet: { type: String, required: true, index: true },
     label: { type: String, default: 'device', maxlength: 60 },
     revoked: { type: Boolean, default: false },

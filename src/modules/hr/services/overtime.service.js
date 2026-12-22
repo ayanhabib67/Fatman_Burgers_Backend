@@ -106,7 +106,7 @@ const listOvertime = async (actor, query = {}) => {
   if (actor.hrRole !== 'admin') {
     filter.employee = actor._id;
   }
-  if (query.employeeId) filter.employee = query.employeeId;
+  else if (query.employeeId) filter.employee = query.employeeId;
   if (query.q) {
     // resolved after populate in memory if needed — also search task
     filter.$or = [{ task: new RegExp(query.q, 'i') }];

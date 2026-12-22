@@ -2,7 +2,7 @@ const Record = require('../models/Record');
 const Device = require('../models/Device');
 const { applyChanges } = require('./apply.service');
 const { bumpSeq, getAuth, getEpoch } = require('./settings.service');
-const { findActiveDevice, livePerson } = require('./auth.service');
+const { findActiveDevice, livePerson, publicRights } = require('./auth.service');
 const WaiterPin = require('../models/WaiterPin');
 const { kitchenState, stationSeen } = require('./kitchen.service');
 const { withOutletLock } = require('../../../shared/utils/outletLock');
@@ -47,14 +47,20 @@ const buildPullQuery = ({ outlet, cursor, minDay, mine, back }) => {
 /* what a waiter's tablet reads: orders and what the menu needs, not the books */
 const WAITER_READS = ['orders', 'voided', 'people', 'outs', 'customItems', 'signoffs'];
 
+/* the tablet, and who is on it */
+const byLabel = (device) => {
+  const name = device.staffName || device.rights?.name || '';
+  return name ? `${device.label} (${name})` : device.label;
+};
+
 const sync = async (p = {}) => {
-  const device = await findActiveDevice(p.token);
+  const device = await findActiveDevice(p.token, { lateOk: true });
   if (!device) {
     return { ok: false, error: 'auth' };
   }
   if (device.role === 'waiter') {
     /* the owner took this waiter's PIN away, or the waiter is gone: the sign-in ends */
-    const pinOn = await WaiterPin.exists({ outlet: device.outlet, personId: device.staffId, active: true });
+    const pinOn = Boolean(device.account) || (await WaiterPin.exists({ outlet: device.outlet, personId: device.staffId, active: true }));
     if (!pinOn || !(await livePerson(device.outlet, device.staffId))) {
       await Device.updateOne({ _id: device._id }, { $set: { revoked: true } });
       return { ok: false, error: 'auth' };
@@ -65,11 +71,14 @@ const sync = async (p = {}) => {
   return withOutletLock(device.outlet, async () => {
     const { mine, back, skipped, rejected } = await applyChanges({
       changes: p.changes || {},
-      label: device.staffName ? `${device.label} (${device.staffName})` : device.label,
+      label: byLabel(device),
       role: device.role,
       outlet: device.outlet,
       staff: device.staffName,
+      can: device.rights ? device.can : null,
     });
+    /* the PINs were switched off: what this till still held is in, and its sign-in ends here */
+    if (device.ended) return { ok: false, error: 'auth', why: 'pins_off' };
 
     const seq = await bumpSeq(device.outlet, p.seq);
 
@@ -153,6 +162,7 @@ const sync = async (p = {}) => {
       skipped,
       rejected,
       kitchen: await kitchenState(device.outlet),
+      account: device.rights ? publicRights(device.rights) : undefined,
       staff: device.role === 'waiter' ? { id: device.staffId, name: device.staffName } : undefined,
       now: Date.now(),
     };

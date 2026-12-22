@@ -25,6 +25,19 @@ const weeklyRosterSchema = new mongoose.Schema(
   { _id: false }
 );
 
+/* The person's sign-in and permissions (22 Dec 2026): see modules/access. Absent: no access was ever given. */
+const accessSchema = new mongoose.Schema(
+  {
+    on: { type: Boolean, default: true },
+    role: { type: String, default: '', maxlength: 30 },
+    perms: { type: [String], default: [] },
+    ver: { type: Number, default: 0 }, // goes up when every earlier sign-in must end
+    waiterId: { type: String, default: '' }, // their entry on the till's waiter list
+    since: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
 const employeeSchema = new mongoose.Schema(
   {
     employeeNumber: { type: String, required: true, trim: true },
@@ -69,6 +82,7 @@ const employeeSchema = new mongoose.Schema(
     probationEndedOn: { type: String, default: null },
     portalPasswordHash: { type: String, default: null, select: false },
     lastPortalLoginAt: { type: Date, default: null },
+    access: { type: accessSchema, default: undefined },
     // Extension hooks for payroll / recruitment later
     extensions: { type: mongoose.Schema.Types.Mixed, default: {} },
   },

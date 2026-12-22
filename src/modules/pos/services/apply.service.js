@@ -7,6 +7,7 @@ const {
   recordIdFor,
   dayFor,
 } = require('./validate.service');
+const { personRefuses } = require('../../access/posRules');
 
 const winsAgainst = (kind, incoming, current) => {
   if (!current) return true;
@@ -63,9 +64,10 @@ const tillCreditRefuses = (raw, current) => {
 
 /**
  * Core LWW apply — Mongo rewrite of pos.apply (outlet-scoped).
- * Waiter tablets are held to waiterRefuses; the till and the owner write as before.
+ * Waiter tablets are held to waiterRefuses. `can` is given for someone signed in with their own email:
+ * then every change is also checked against their permissions (access/posRules).
  */
-const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
+const applyChanges = async ({ changes, label, role, outlet, staff = '', can = null }) => {
   const mine = [];
   const back = [];
   const rejected = [];
@@ -122,6 +124,11 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '' }) => {
       const wins = winsAgainst(kind, raw, current);
 
       if (!wins) {
+        if (current) back.push(current.rev);
+        continue;
+      }
+      if (can && personRefuses({ role, kind, raw, current, can })) {
+        rejected.push(`${kind}:${id}`);
         if (current) back.push(current.rev);
         continue;
       }

@@ -68,7 +68,7 @@ const setPin = async ({ outlet, role, pin, signOut = false }) => {
 
   if (signOut) {
     await Device.updateMany(
-      { outlet: shop, role, revoked: false },
+      { outlet: shop, role, revoked: false, account: { $in: ['', null] } }, // people signed in by email have nothing to do with the PIN
       { $set: { revoked: true } }
     );
   }
@@ -101,6 +101,10 @@ const noteFail = async (auth, outlet, role, now) => {
   await saveAuth(outlet, auth);
   return until > now ? Math.ceil((until - now) / 1000) : 0;
 };
+
+/* The super admin can switch the Counter and Waiter PINs off on the Department permissions page: from
+   then on everyone signs in with their own email. */
+const pinsOn = (outlet) => require('../../access/access.service').pinsOn(outlet);
 
 /* the people record the tills keep for this waiter, if it is still there */
 const livePerson = async (outlet, personId) => {
@@ -152,12 +156,15 @@ const logoutDevice = async (p = {}) => {
 };
 
 const login = async (p = {}) => {
+  /* the owner signs in with an email since 15 Dec 2026 (signIn); a 4-digit PIN no longer opens the dashboard */
+  if (p.role === 'owner') return { ok: false, error: 'email_only' };
+  if (!(await pinsOn(normalizeOutlet(p.outlet, 'fatman')))) return { ok: false, error: 'pins_off' };
   if (p.role === 'waiter') {
     const shop = normalizeOutlet(p.outlet, 'fatman');
     if (!isOutletOk(shop)) return { ok: false, error: 'bad_request' };
     return waiterLogin(p, shop);
   }
-  const role = p.role === 'owner' ? 'owner' : 'barista';
+  const role = 'barista';
   const outlet = normalizeOutlet(p.outlet, 'fatman');
   if (!isOutletOk(outlet)) {
     return { ok: false, error: 'bad_request' };
@@ -180,6 +187,7 @@ const login = async (p = {}) => {
       revoked: false,
       role,
       outlet,
+      account: { $in: ['', null] },
     });
 
     if (device) {
@@ -291,75 +299,115 @@ const login = async (p = {}) => {
 };
 
 /*
- * The owner signs in on the till with an email and password (15 Dec 2026): the HR portal's admin
- * account. One sign-in gives this device an owner token for the POS dashboard and an HR token, so the
- * HR portal opens already signed in. Only HR admins may sign in as owner.
+ * Everyone signs in on the till with their own email and password (22 Dec 2026; the owner since 15 Dec).
+ * What they get is what the Department permissions page gives them: one device token for each of the
+ * till's three sides they may use (barista = Counter, waiter, owner = POS Admin), and an HR token when
+ * they have anything in HR. The rights themselves are not in the token: they are read fresh every time.
  */
-const OWNER_FAIL_LIMIT = 5;
-const OWNER_LOCK_MS = 2 * 60000;
-const ownerFails = new Map();   // email -> { count, until }
+const SIDES = [
+  ['barista', 'counter'],
+  ['waiter', 'waiter'],
+  ['owner', 'pos'],
+];
 
-const ownerLogin = async (p = {}) => {
+const signIn = async (p = {}) => {
   const outlet = normalizeOutlet(p.outlet, 'fatman');
   if (!isOutletOk(outlet)) return { ok: false, error: 'bad_request' };
-  const email = String(p.email || '').trim().toLowerCase().slice(0, 200);
-  const password = String(p.password || '').slice(0, 200);
-  if (!email || !password) return { ok: false, error: 'bad_login' };
-
-  const now = nowMs();
-  const fail = ownerFails.get(email);
-  if (fail && fail.until > now) {
-    return { ok: false, error: 'locked', wait: Math.ceil((fail.until - now) / 1000) };
-  }
-
-  // required here, not at the top: the HR module loads its own models and settings
-  const hrAuth = require('../../hr/services/auth.service');
-  let hr = null;
-  try {
-    hr = await hrAuth.login({ email, password });
-  } catch {
-    hr = null;
-  }
-  if (!hr) {
-    const count = (fail && fail.until <= now && fail.count >= OWNER_FAIL_LIMIT ? 0 : fail?.count || 0) + 1;
-    const until = count >= OWNER_FAIL_LIMIT ? now + OWNER_LOCK_MS : 0;
-    if (ownerFails.size > 5000) ownerFails.clear();
-    ownerFails.set(email, { count, until });
-    if (until) return { ok: false, error: 'locked', wait: Math.ceil(OWNER_LOCK_MS / 1000) };
-    return { ok: false, error: 'bad_login' };
-  }
-  ownerFails.delete(email);
-  if (hr.user?.hrRole !== 'admin') return { ok: false, error: 'not_owner' };
+  // required here, not at the top: these modules load this one
+  const { checkPassword } = require('../../access/access.service');
+  const { rights, error, wait } = await checkPassword(p);
+  if (!rights) return { ok: false, error, wait };
 
   await ensureOutlet(outlet);
-  const auth = await getAuth(outlet);
-  const token = randomToken();
-  await Device.create({
-    tokenHash: sha(token),
-    role: 'owner',
-    outlet,
-    label: String(p.device?.label || 'device').slice(0, 60),
-  });
+  const label = String(p.device?.label || 'device').slice(0, 60);
+  const old = p.tokens && typeof p.tokens === 'object' ? p.tokens : {};
+  const tokens = {};
+  let staff = null;
+  for (const [role, department] of SIDES) {
+    if (!rights.has(department)) continue;
+    const extra = {};
+    if (role === 'waiter') {
+      /* the super admin is nobody on the waiter list */
+      const person = rights.super ? null : await livePerson(outlet, rights.waiterId);
+      if (!person) continue;
+      staff = { id: rights.waiterId, name: String(person.name || rights.name).slice(0, 40) };
+      extra.staffId = staff.id;
+      extra.staffName = staff.name;
+    }
+    /* the same person on the same tablet keeps the token it already has */
+    if (typeof old[role] === 'string' && old[role]) {
+      const kept = await Device.findOneAndUpdate(
+        { tokenHash: sha(old[role]), revoked: false, role, outlet, account: rights.id },
+        { $set: { accessVer: rights.ver, lastSeen: new Date(), ...extra } }
+      ).lean();
+      if (kept) {
+        tokens[role] = old[role];
+        continue;
+      }
+    }
+    tokens[role] = randomToken();
+    await Device.create({ tokenHash: sha(tokens[role]), role, outlet, label, account: rights.id, accessVer: rights.ver, ...extra });
+  }
+  if (!Object.keys(tokens).length && !rights.has('hr')) return { ok: false, error: 'nothing_on' };
 
-  return {
-    ok: true,
-    token,
-    role: 'owner',
-    outlet,
-    pv: auth?.pv,
-    v: 3,
-    hr: { token: hr.token, name: hr.user.displayName || '' },
-  };
+  const hr = rights.has('hr') ? { token: require('../../hr/services/auth.service').signToken(rights.id, rights.ver), name: rights.name } : null;
+  const auth = await getAuth(outlet);
+  return { ok: true, account: publicRights(rights), tokens, staff, hr, outlet, pv: auth?.pv, v: 3 };
 };
 
-const findActiveDevice = async (token) => {
+/** What a till is told about the person holding it. */
+const publicRights = (rights) => ({
+  id: rights.id,
+  name: rights.name,
+  email: rights.email,
+  role: rights.role,
+  super: rights.super,
+  perms: rights.perms,
+});
+
+/* A till page left open from before 22 Dec 2026 still calls this: the super admin only, as it was then. */
+const ownerLogin = async (p = {}) => {
+  const res = await signIn(p);
+  if (!res.ok) return res;
+  if (!res.account.super) return { ok: false, error: 'not_owner' };
+  return { ok: true, token: res.tokens.owner, role: 'owner', outlet: res.outlet, pv: res.pv, v: 3, hr: res.hr };
+};
+
+/* before anyone signs in: does this till still offer the Counter and Waiter PINs? */
+const signInWays = async (p = {}) => ({ ok: true, pins: await pinsOn(normalizeOutlet(p.outlet, 'fatman')) });
+
+/**
+ * The live device behind a token, with `can(...)` on it. An email sign-in ends when its person is
+ * switched off, gets a new password, or loses that side of the till; a PIN sign-in ends when the PINs
+ * are switched off (`lateOk` lets the sync take in what such a till had not sent yet).
+ */
+const findActiveDevice = async (token, { lateOk = false } = {}) => {
   if (!token) return null;
   const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-  return Device.findOne({
+  const device = await Device.findOne({
     tokenHash: sha(token),
     revoked: false,
     lastSeen: { $gt: cutoff },
   });
+  if (!device) return null;
+
+  if (device.account) {
+    const rights = await require('../../access/access.service').rightsById(device.account);
+    const side = SIDES.find(([role]) => role === device.role);
+    if (!rights || rights.ver !== device.accessVer || !rights.has(side[1])) return null;
+    device.rights = rights;
+    device.can = rights.can;
+    return device;
+  }
+
+  /* the dashboard is opened by email only; an owner token without a person is from the old Owner PIN */
+  if (device.role === 'owner') return null;
+  if (!(await pinsOn(device.outlet))) {
+    if (!lateOk) return null;
+    device.ended = true;
+  }
+  device.can = () => true;
+  return device;
 };
 
 const setPinFromOwner = async (p = {}) => {
@@ -382,19 +430,8 @@ const setPinFromOwner = async (p = {}) => {
     signOut,
   });
 
-  let token;
-  if (signOut && role === 'owner') {
-    token = randomToken();
-    await Device.create({
-      tokenHash: sha(token),
-      role: 'owner',
-      outlet: device.outlet,
-      label: device.label,
-    });
-  }
-
   const auth = await getAuth(device.outlet);
-  return { ok: true, pv: auth.pv, token };
+  return { ok: true, pv: auth.pv };
 };
 
 /* ---- the Credit tab on the counter (14 Dec 2026) ----
@@ -444,6 +481,9 @@ const creditUnlock = async (p = {}) => {
 module.exports = {
   ping,
   login,
+  signIn,
+  signInWays,
+  publicRights,
   ownerLogin,
   logoutDevice,
   livePerson,

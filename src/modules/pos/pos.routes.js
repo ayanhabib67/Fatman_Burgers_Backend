@@ -3,7 +3,6 @@ const {
   ping,
   login,
   sync,
-  setPin,
   getMenu,
   seedMenu,
   upsertMenuItem,
@@ -19,7 +18,10 @@ router.get('/ping', ping);
 router.post('/ping', ping);
 router.post('/login', login);
 router.post('/sync', sync);
-router.post('/set-pin', setPin);
+router.post('/set-pin', (req, res, next) => {
+  req.params.fn = 'pos_set_pin';
+  return rpcDispatch(req, res, next);
+});
 
 // Menu (DB-oriented) — till loads this on boot
 router.get('/menu', getMenu);
