@@ -22,11 +22,8 @@ const FATMAN_SEED = [
   { category: 'Drinks', name: 'Soft Drink', price: 200, cost: 90, imageKey: 'drink-soft' },
   { category: 'Drinks', name: 'Water', price: 100, cost: 40, imageKey: 'drink-water' },
   { category: 'Drinks', name: 'Slush', price: 400, cost: 120, imageKey: 'drink-slush' },
-  { category: 'Drinks', name: 'Creamy Vanilla Shake', price: 700, cost: 250, imageKey: '' },
-  { category: 'Drinks', name: 'Chocolate Shake', price: 700, cost: 250, imageKey: '' },
-  { category: 'Drinks', name: 'Strawberry Shake', price: 700, cost: 250, imageKey: '' },
   { category: 'Dessert', name: 'Cheesecake', price: 850, cost: 450, imageKey: 'dessert-cheesecake' },
-  { category: 'Dessert', name: 'Brownie', price: 500, cost: 250, imageKey: 'dessert-brownie' },
+  { category: 'Dessert', name: 'Brownie', price: 550, cost: 250, imageKey: 'dessert-brownie' },
 ];
 
 /* FatMan deals (3 Dec 2026, from the posters). Sold at their own price; the till sends the
