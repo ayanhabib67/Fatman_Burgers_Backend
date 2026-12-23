@@ -4,6 +4,7 @@ const {
   login,
   sync,
   getMenu,
+  getCustomerMenu,
   seedMenu,
   upsertMenuItem,
   uploadImage,
@@ -25,6 +26,7 @@ router.post('/set-pin', (req, res, next) => {
 
 // Menu (DB-oriented) — till loads this on boot
 router.get('/menu', getMenu);
+router.get('/menu/table', getCustomerMenu);
 router.post('/menu/seed', seedMenu);
 router.post('/menu/upsert', upsertMenuItem);
 

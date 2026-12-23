@@ -173,6 +173,12 @@ const listMenu = async ({ outlet = 'fatman', activeOnly = true } = {}) => {
   };
 };
 
+/* What a customer sees after scanning the code on the table (/menu/): no making cost, no ids. */
+const customerMenu = async () => {
+  const { items } = await listMenu({ outlet: 'fatman' });
+  return items.map(({ c, n, p, i, img, parts }) => ({ c, n, p, i, img, parts }));
+};
+
 const upsertItem = async (outlet, payload = {}) => {
   const o = normalizeOutlet(outlet);
   const category = String(payload.category || payload.c || '').trim();
@@ -215,6 +221,7 @@ const setActive = async (outlet, id, active) => {
 };
 
 module.exports = {
+  customerMenu,
   FATMAN_SEED,
   FATMAN_DEALS,
   listMenu,

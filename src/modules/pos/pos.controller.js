@@ -22,17 +22,31 @@ const callerIp = (req) => req.get('x-real-ip') || req.socket.remoteAddress || ''
 
 const rpcOk = (res, data) => res.status(200).json(data);
 
-const getMenu = asyncHandler(async (req, res) => {
-  const data = await menuService.listMenu({
-    outlet: req.query.outlet || 'fatman',
-    activeOnly: req.query.activeOnly !== 'false',
-  });
-  return rpcOk(res, { ok: true, ...data });
+const getCustomerMenu = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60');
+  return rpcOk(res, { ok: true, items: await menuService.customerMenu() });
 });
 
 /* The menu and the photo store had no login until 22 Dec 2026: anyone could change prices or upload. */
 const deviceFor = async (p) => authService.findActiveDevice(p?.token);
 const refuse = (res, status, error, message) => res.status(status).json({ ok: false, error, message });
+
+/*
+ * The till's menu holds what each item costs to make, so only a signed-in till gets it: rpc pos_menu with its
+ * token (23 Dec 2026). GET /menu gave it to anyone. It is refused rather than sent without the costs: a till
+ * page opened before the change keeps the menu it already has, where a missing cost would have been saved in
+ * its orders as 0. Customers read /menu/table.
+ */
+const getMenu = asyncHandler(async (req, res) => refuse(res, 401, 'auth', 'Sign in on the till first'));
+
+const tillMenu = async (p) => {
+  const device = await deviceFor(p);
+  if (!device) return { ok: false, error: 'auth' };
+  return {
+    ok: true,
+    ...(await menuService.listMenu({ outlet: device.outlet, activeOnly: p.activeOnly !== false })),
+  };
+};
 
 const seedMenu = asyncHandler(async (req, res) => {
   const p = payload(req);
@@ -154,13 +168,7 @@ const rpcDispatch = asyncHandler(async (req, res) => {
     case 'pos_set_pin':
       return rpcOk(res, await authService.setPinFromOwner(p || {}));
     case 'pos_menu':
-      return rpcOk(res, {
-        ok: true,
-        ...(await menuService.listMenu({
-          outlet: p?.outlet || 'fatman',
-          activeOnly: p?.activeOnly !== false,
-        })),
-      });
+      return rpcOk(res, await tillMenu(p));
     default:
       return res.status(404).json({
         ok: false,
@@ -197,6 +205,7 @@ module.exports = {
   login,
   sync,
   getMenu,
+  getCustomerMenu,
   seedMenu,
   upsertMenuItem,
   uploadImage,
