@@ -57,12 +57,18 @@ const waiterOrderRefuses = (raw, was, can) => {
   return lines(raw) === lines(was) || can('waiter.orders.change') ? '' : 'change';
 };
 
+const MOVE_RIGHT = {
+  counter: { waste: 'counter.till.waste', use: 'counter.till.waste', in: 'counter.stock.expense' },
+  pos: { waste: 'pos.stock.waste', use: 'pos.stock.waste', in: 'pos.stock.receive' },
+};
+
 /* kind -> department -> does this person have the right? */
 const KINDS = {
   voided: { counter: (r, w, can) => can('counter.orders.void'), pos: (r, w, can) => can('pos.today.void') },
   expenses: {
     counter: (r, w, can) => (isGone(r) ? false : can(r.wkg != null ? 'counter.stock.weigh' : 'counter.stock.expense')),
-    pos: (r, w, can) => can(isGone(r) ? 'pos.today.expensedel' : 'pos.today.expense'),
+    /* stock that came in is an expense on its stock item: whoever keeps the inventory may add it too */
+    pos: (r, w, can) => (isGone(r) ? can('pos.today.expensedel') : can('pos.today.expense') || (num(r.s) > 0 && (!w || num(w.s) > 0) && can('pos.stock.receive'))),
   },
   customItems: { counter: (r, w, can) => can('counter.sell.custom'), pos: (r, w, can) => can('pos.stock.items') },
   accounts: { counter: () => false, pos: (r, w, can) => can('pos.accounts.edit') },
@@ -74,15 +80,24 @@ const KINDS = {
     pos: (r, w, can) => can('pos.days.close'),
   },
   /* cash put in when a staff credit is settled is written by the settling itself */
+  /* an advance (adv: the name) or money for Sheraz (sir) is cash out of the drawer with its own right (25 Dec 2026) */
   moves: {
-    counter: (r, w, can) => can('counter.till.cash') || (!w && num(r.amount) > 0 && can('counter.credit.settle')),
-    pos: (r, w, can) => can('pos.days.cash') || (!w && num(r.amount) > 0 && can('pos.credit.settle')),
+    counter: (r, w, can) => {
+      const tag = r.adv || w?.adv ? 'advance' : r.sir || w?.sir ? 'sheraz' : '';
+      if (tag) return (!w || (Boolean(w.adv) === Boolean(r.adv) && Boolean(w.sir) === Boolean(r.sir))) && can(`counter.${tag}.give`);
+      return can('counter.till.cash') || (!w && num(r.amount) > 0 && can('counter.credit.settle'));
+    },
+    pos: (r, w, can) => {
+      if (r.adv || r.sir || w?.adv || w?.sir) return isGone(r) && can('pos.advance.remove');
+      return can('pos.days.cash') || (!w && num(r.amount) > 0 && can('pos.credit.settle'));
+    },
   },
   stock: { counter: () => false, pos: (r, w, can) => can('pos.stock.items') },
   recipes: { counter: () => false, pos: (r, w, can) => can('pos.stock.recipes') },
+  /* count, waste, use (taken for the shop without a sale) and in (made here, so nothing was paid) */
   stockmoves: {
-    counter: (r, w, can) => can(r.kind === 'waste' ? 'counter.till.waste' : 'counter.till.count'),
-    pos: (r, w, can) => can(r.kind === 'waste' ? 'pos.stock.waste' : 'pos.stock.count'),
+    counter: (r, w, can) => (isGone(r) || (w && w.kind !== r.kind) ? false : can(MOVE_RIGHT.counter[r.kind] || 'counter.till.count')),
+    pos: (r, w, can) => (!w || w.kind === r.kind) && can(MOVE_RIGHT.pos[r.kind] || 'pos.stock.count'),
   },
   vendors: { counter: () => false, pos: (r, w, can) => can('pos.stock.items') },
   vendormoves: { counter: (r, w, can) => can('counter.till.count'), pos: (r, w, can) => can('pos.stock.items') },

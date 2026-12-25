@@ -35,18 +35,20 @@ const DEPARTMENTS = [
         a('cash', 'Cash in and cash out'),
         a('sign', 'Waiter sign-off'),
         a('count', 'Count the stock'),
-        a('waste', 'Record waste'),
+        a('waste', 'Record used and wasted stock'),
         a('outs', 'Mark items out of stock'),
         a('printer', 'Kitchen printer and bell'),
       ]),
       page('kitchen', 'Kitchen', 'Orders waiting at the pass', [a('served', 'Mark as served')]),
-      page('stock', 'Stock & Expenses', 'What came in and what was spent', [
+      page('stock', 'Stock & Expenses', 'What came in, what is left and what was spent', [
         a('weigh', 'Weigh stock in'),
-        a('expense', 'Log expenses'),
+        a('expense', 'Add stock that came in, log expenses'),
       ]),
       page('credit', 'Staff credit', 'Who ate on credit (opens with the Credit PIN)', [
         a('settle', 'Settle in cash'),
       ], 'Credit'),
+      page('advance', 'Advance', 'Advances to staff, paid from the drawer', [a('give', 'Give an advance')]),
+      page('sheraz', 'Sheraz', 'Money given to Sheraz from the drawer', [a('give', 'Give money to Sheraz')]),
     ],
   },
   {
@@ -85,6 +87,7 @@ const DEPARTMENTS = [
         a('names', 'Add and remove names'),
         a('pin', 'Change the Credit PIN'),
       ], 'Credit'),
+      page('advance', 'Advances', 'Advances and Sheraz, month by month', [a('remove', 'Remove a wrong entry')]),
       page('days', 'Close day', 'Day closes and waiter sign-off', [
         a('close', 'Close the day'),
         a('cash', 'Cash in and cash out'),
@@ -94,9 +97,10 @@ const DEPARTMENTS = [
         a('edit', 'Make and edit deals'),
         a('onoff', 'Turn deals on and off'),
       ]),
-      page('stock', 'Stock', 'Stock on the shelf and recipes', [
+      page('stock', 'Inventory', 'Stock on the shelf, what came in, the register and recipes', [
+        a('receive', 'Add stock that came in', 'With what was paid for it'),
         a('count', 'Count the stock'),
-        a('waste', 'Record waste'),
+        a('waste', 'Record used and wasted stock'),
         a('items', 'Add and edit stock items'),
         a('recipes', 'Edit recipes'),
         a('outs', 'Mark items out of stock'),

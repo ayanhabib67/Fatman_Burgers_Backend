@@ -88,6 +88,7 @@ const sync = asyncHandler(async (req, res) => {
 const NEEDS = {
   pos_history: () => ['pos.today'],
   pos_today: () => ['pos.today'],
+  pos_stock_rows: () => ['pos.stock'],
   pos_credit_unlock: () => ['counter.credit', 'pos.credit'],
   pos_credit_month: () => ['counter.credit', 'pos.credit'],
   pos_deals: () => ['pos.deals'],
@@ -131,6 +132,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await historyService.history(p || {}));
     case 'pos_today':
       return rpcOk(res, await historyService.today(p || {}));
+    case 'pos_stock_rows':
+      return rpcOk(res, await historyService.stockRows(p || {}));
     case 'pos_credit_unlock':
       return rpcOk(res, await authService.creditUnlock(p || {}));
     case 'pos_credit_month':

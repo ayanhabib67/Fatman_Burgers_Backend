@@ -138,4 +138,76 @@ const today = async (p = {}) => {
   return { ok: true, day, sales, orders, unpaid, hours, nowSlot, prevByNow, prevAll };
 };
 
-module.exports = { history, creditMonth, today };
+/*
+ * Stock for the owner's register (25 Dec 2026): everything that moved stock between two days, plus what is
+ * needed to know the balance the first day opened with: each item's last count before it, and all that
+ * happened since. The till does the sums, the same ones it does for today (stock.js). Read-only.
+ */
+const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const STOCK_SPAN = 100; // days a register may cover
+const STOCK_BACK = 62; // how far back a count is still followed from; an older one needs counting again
+const plusDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const alive = { 'data.deleted': { $ne: true } };
+
+const stockRows = async (p = {}) => {
+  const device = await findActiveDevice(p.token);
+  if (!device) return { ok: false, error: 'auth' };
+  if (device.role !== 'owner') return { ok: false, error: 'owner_only' };
+
+  const from = String(p.from || ''), to = String(p.to || '');
+  if (!DAY_RE.test(from) || !DAY_RE.test(to) || from > to || plusDays(from, STOCK_SPAN) < to) return { ok: false, error: 'bad_days' };
+
+  const { outlet } = device;
+  const floor = plusDays(from, -STOCK_BACK);
+  const cameIn = { $or: [{ kind: 'expenses', 'data.s': { $gt: 0 } }, { kind: 'stockmoves', 'data.kind': 'in' }] };
+  const [counts, arrivals] = await Promise.all([
+    Record.aggregate([
+      { $match: { outlet, kind: 'stockmoves', day: { $lt: from }, 'data.kind': 'count', ...alive } },
+      { $sort: { 'data.id': -1 } },
+      { $group: { _id: '$data.s', data: { $first: '$data' } } },
+    ]),
+    Record.aggregate([
+      { $match: { outlet, day: { $gte: floor, $lt: from }, ...cameIn, ...alive } },
+      { $group: { _id: '$data.s', day: { $min: '$day' } } },
+    ]),
+  ]);
+  const last = new Map(counts.map((c) => [Number(c._id), String(c.data.iso || '')]));
+  const start = [
+    from,
+    ...[...last.values()].filter((day) => day >= floor),
+    ...arrivals.filter((a) => !last.has(Number(a._id))).map((a) => a.day),
+  ].sort()[0];
+
+  const day = { $gte: start, $lte: to };
+  const [moves, ins, orders] = await Promise.all([
+    Record.find({ outlet, kind: 'stockmoves', day, ...alive }).select('data').limit(MAX_ROWS).lean(),
+    Record.find({ outlet, kind: 'expenses', day, 'data.s': { $gt: 0 }, ...alive }).select('data').limit(MAX_ROWS).lean(),
+    Record.find({ outlet, kind: 'orders', day }).select('id data.id data.iso data.u data.time data.items').limit(MAX_ROWS).lean(),
+  ]);
+  const voided = new Set(
+    (await Record.find({ outlet, kind: 'voided', id: { $in: orders.map((o) => o.id) } }).select('id').lean()).map((r) => r.id)
+  );
+  /* only what the recipes need of an order */
+  const line = (i) => ({
+    c: i.c, n: i.n, q: i.q,
+    ...(i.cancel ? { cancel: true } : {}),
+    ...(i.parts?.length ? { parts: i.parts } : {}),
+    ...(i.mods?.length ? { mods: i.mods.map((m) => ({ n: m.n })) } : {}),
+  });
+  const held = new Set(moves.map((r) => String(r.data.id)));
+
+  return {
+    ok: true,
+    from,
+    to,
+    start,
+    moves: [...counts.map((c) => c.data).filter((d) => !held.has(String(d.id))), ...moves.map((r) => r.data)],
+    ins: ins.map((r) => r.data),
+    orders: orders
+      .filter((o) => !voided.has(o.id))
+      .map(({ data: o }) => ({ id: o.id, iso: o.iso, u: o.u, time: o.time, items: (o.items || []).filter(Boolean).map(line) })),
+    truncated: [moves, ins, orders].some((l) => l.length >= MAX_ROWS),
+  };
+};
+
+module.exports = { history, creditMonth, today, stockRows };
