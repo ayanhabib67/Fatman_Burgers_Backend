@@ -60,6 +60,8 @@ const claim = async (p = {}) => {
   if (!cur) {
     try {
       await KitchenPrint.create({ outlet, key, sig, lines, voided, by });
+      /* a website order whose slip is out is being made (delivery/posBridge) */
+      if (key.startsWith('k:') && !voided) await require('../../delivery/services/posBridge.service').kitchenStarted(outlet, key.slice(2));
       return { ok: true, print: voided ? '' : 'new' };
     } catch (e) {
       if (e && e.code === 11000) return { ok: true, print: '' };

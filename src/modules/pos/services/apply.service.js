@@ -65,9 +65,11 @@ const tillCreditRefuses = (raw, current) => {
 /**
  * Core LWW apply — Mongo rewrite of pos.apply (outlet-scoped).
  * Waiter tablets are held to waiterRefuses. `can` is given for someone signed in with their own email:
- * then every change is also checked against their permissions (access/posRules).
+ * then every change is also checked against their permissions (access/posRules). `server` is the delivery module
+ * writing a website order itself; what a till may do to one is in delivery/posBridge.
  */
-const applyChanges = async ({ changes, label, role, outlet, staff = '', can = null }) => {
+const applyChanges = async ({ changes, label, role, outlet, staff = '', can = null, server = false }) => {
+  const web = require('../../delivery/services/posBridge.service'); // required here: it loads this file
   const mine = [];
   const back = [];
   const rejected = [];
@@ -133,6 +135,12 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '', can = nu
         continue;
       }
 
+      if (!server && (kind === 'orders' || kind === 'voided') && (await web.refuses({ outlet, kind, raw, current }))) {
+        rejected.push(`${kind}:${id}`);
+        if (current) back.push(current.rev);
+        continue;
+      }
+
       const rev = await nextRev();
 
       await Journal.create({
@@ -164,6 +172,7 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '', can = nu
       );
 
       mine.push(rev);
+      if (!server && (kind === 'orders' || kind === 'voided') && raw.web) await web.syncById(outlet, id);
     }
   }
 

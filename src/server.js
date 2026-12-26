@@ -11,6 +11,7 @@ const startServer = async () => {
     const { startAttendanceWorker, stopAttendanceWorker } = require('./modules/hr/workers/attendanceWorker');
     const { startZkPullWorker, stopZkPullWorker } = require('./modules/hr/workers/zkPullWorker');
     const { startAdmsExtraServers, stopAdmsExtraServers } = require('./modules/hr/adms/admsServer');
+    const { startSweep, stopSweep } = require('./modules/delivery/sweep');
     startAttendanceWorker({ intervalMs: 120000 });
     if (config.zkPullEnabled) {
       startZkPullWorker({ intervalMs: 60000 });
@@ -18,6 +19,7 @@ const startServer = async () => {
       console.log('[zk-pull-worker] disabled (ZK_PULL_ENABLED=false) — ADMS-only mode');
     }
     startAdmsExtraServers();
+    if (config.webOrders) startSweep();
 
     const server = app.listen(config.port, '0.0.0.0', () => {
       console.log(`Server running in ${config.env} mode on port ${config.port}`);
@@ -36,6 +38,7 @@ const startServer = async () => {
       stopAttendanceWorker();
       stopZkPullWorker();
       stopAdmsExtraServers();
+      stopSweep();
       server.close(async () => {
         const mongoose = require('mongoose');
         await mongoose.connection.close();

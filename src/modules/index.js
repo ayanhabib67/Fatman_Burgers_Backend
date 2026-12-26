@@ -7,6 +7,7 @@ const modules = [
   require('./auth'),
   require('./pos'),
   require('./hr'),
+  require('./delivery'),
 ];
 
 const registerModules = (app, { apiPrefix = '/api/v1' } = {}) => {
