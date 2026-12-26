@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
+const config = require('../../../config');
 const WebOrder = require('../models/WebOrder');
 const Rider = require('../models/Rider');
 const setup = require('./setup.service');
@@ -82,6 +83,7 @@ const queue = async (s, p) => {
       jobs: jobs(String(r._id)).length, away: jobs(String(r._id)).some((w) => ['on_way', 'arrived'].includes(w.delivery.status)),
     })),
     shop: { open: cfg.open, why: await setup.closedWhy(s.outlet, cfg), missing: setup.missing(cfg), branch: cfg.branch, area: cfg.area, acceptMins: cfg.acceptMins },
+    mapsKey: config.googleMapsKey,
     may: Object.fromEntries(['accept', 'dispatch', 'cash', 'riders', 'setup'].map((a) => [a, s.may(a) && (s.owner || !['riders', 'setup'].includes(a))])),
     now,
   };
@@ -225,6 +227,18 @@ const cash = async (s, p) => {
   return { sum, n };
 };
 
+/** The customer has sent the money by bank transfer, and the shop has seen it: the rider takes nothing. */
+const prepaid = async (s, p) => {
+  const w = okId(p.id) && (await WebOrder.findOneAndUpdate(
+    { _id: p.id, outlet: s.outlet, service: 'delivery', status: { $in: ['confirmed', 'preparing', 'ready'] }, 'pay.state': 'due' },
+    [{ $set: { method: 'Transfer', 'pay.state': 'paid', 'pay.amount': { $round: ['$total', 0] }, log: { $concatArrays: ['$log', [entry('prepaid', s.by, 'Bank transfer')]] } } }],
+    { returnDocument: 'after', updatePipeline: true }
+  ));
+  if (!w) return no('changed');
+  await bridge.markPrepaid(s.outlet, w.pos.id); // the sweep does this again if the server stops right here
+  return {};
+};
+
 /* ---- the owner: riders, setup, the menu's links ---- */
 const saveRider = async (s, p) => {
   if (!s.owner) return no('not_allowed');
@@ -274,6 +288,7 @@ const ACTIONS = {
   unassign: { need: 'dispatch', run: unassign },
   resolve: { need: 'dispatch', run: resolve },
   cash: { need: 'cash', run: cash },
+  prepaid: { need: 'cash', run: prepaid },
   rider: { need: 'riders', run: saveRider },
   setup: {
     need: 'setup',

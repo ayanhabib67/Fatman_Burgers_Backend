@@ -336,7 +336,11 @@ const run = async () => {
   const wp = await inQueue(p1.ref);
   const pre = await dlv('accept', { id: wp.id });
   o = await posOrder(pre.posId);
-  assert.ok(!(await refused({ ...o, payment: 'Transfer', paidIso: o.iso, servedAt: Date.now() })));
+  assert.ok((await dlv('prepaid', { id: wp.id })).ok);
+  assert.strictEqual((await dlv('prepaid', { id: wp.id })).error, 'changed');
+  o = await posOrder(pre.posId);
+  assert.deepStrictEqual([o.payment, o.total], ['Transfer', q.total]);
+  assert.ok(!(await refused({ ...o, servedAt: Date.now() })));
   await dlv('assign', { id: wp.id, rider: aliId, trip: 0 });
   assert.deepStrictEqual((({ prepaid, cash }) => [prepaid, cash])((await rd(ali, '/me')).jobs[0]), [true, 0]);
   for (const a of ['accept', 'pickup', 'start', 'arrive', 'deliver']) assert.ok((await rd(ali, '/act', { id: wp.id, trip: 1, action: a })).ok, a);

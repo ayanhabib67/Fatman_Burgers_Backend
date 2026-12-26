@@ -12,7 +12,7 @@ const { stampNow, entry, push, round2 } = require('./util');
  * (delivery, outside the tax) and via: 'web'.
  *
  *   accept()       writes the record, once
- *   changeOrder()  the server changes it (cash handed in)
+ *   changeOrder()  the server changes it (cash handed in, a transfer received)
  *   voidOrder()    the server voids it (a cancelled delivery)
  *   refuses()      what a till may not do to it, called by apply.service
  *   syncFromPos()  takes what the tills did to it back to the website order: served, changed, paid, voided
@@ -91,13 +91,17 @@ const changeOrder = (outlet, posId, edit) =>
     return o;
   });
 
-const markCash = (outlet, posId) =>
+const markPaid = (outlet, posId, payment) =>
   changeOrder(outlet, posId, (o) => {
     if (o.payment !== 'Unpaid') return false; // already in: the second press changes nothing
     const t = stampNow();
-    Object.assign(o, { payment: 'Cash', paidAt: t.time, paidDate: t.date, paidIso: t.iso });
+    Object.assign(o, { payment, paidAt: t.time, paidDate: t.date, paidIso: t.iso });
     return true;
   });
+
+const markCash = (outlet, posId) => markPaid(outlet, posId, 'Cash');
+/* the tax on a transfer is the same as on cash, so the total the customer agreed to stands */
+const markPrepaid = (outlet, posId) => markPaid(outlet, posId, 'Transfer');
 
 const voidOrder = (outlet, posId, reason, by) =>
   withOutletLock(outlet, async () => {
@@ -185,4 +189,4 @@ const syncById = async (outlet, posId) => syncFromPos(await WebOrder.findOne({ o
 const kitchenStarted = (outlet, posId, by = 'Kitchen') =>
   WebOrder.updateOne({ outlet, 'pos.id': Number(posId), status: 'confirmed' }, { $set: { status: 'preparing', 'times.preparing': new Date() }, $push: push(entry('preparing', by)) });
 
-module.exports = { accept, finishAccept, changeOrder, markCash, voidOrder, refuses, syncFromPos, syncById, kitchenStarted, gone };
+module.exports = { accept, finishAccept, changeOrder, markCash, markPrepaid, voidOrder, refuses, syncFromPos, syncById, kitchenStarted, gone };

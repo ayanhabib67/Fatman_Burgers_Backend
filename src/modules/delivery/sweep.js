@@ -18,7 +18,10 @@ const sweep = async () => {
       if (fresh?.status === 'placed') await bridge.finishAccept(fresh, 'Server');
     });
   }
-  for (const w of await WebOrder.find({ status: { $in: ['confirmed', 'preparing', 'ready'] } })) await bridge.syncFromPos(w);
+  for (const w of await WebOrder.find({ status: { $in: ['confirmed', 'preparing', 'ready'] } })) {
+    if (w.service === 'delivery' && w.pay.state === 'paid') await bridge.markPrepaid(w.outlet, w.pos.id); // nothing to do when it is in already
+    await bridge.syncFromPos(w);
+  }
   for (const w of await WebOrder.find({ status: 'cancelled', 'pos.id': { $gt: 0 }, updatedAt: { $gt: new Date(Date.now() - 86400000) } }).lean()) {
     await bridge.voidOrder(w.outlet, w.pos.id, w.reason, 'Website'); // does nothing when it is voided already
   }
