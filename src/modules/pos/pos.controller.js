@@ -9,6 +9,7 @@ const menuService = require('./services/menu.service');
 const uploadService = require('./services/upload.service');
 const gasService = require('./services/gas.service');
 const reviewService = require('./services/review.service');
+const dispatchService = require('../delivery/services/dispatch.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -114,6 +115,9 @@ const rpcDispatch = asyncHandler(async (req, res) => {
     const device = await deviceFor(p);
     if (device && !device.can(...NEEDS[fn](p))) return rpcOk(res, { ok: false, error: 'not_allowed' });
   }
+
+  /* website orders and riders: checks its own rights */
+  if (fn.startsWith('pos_dlv_')) return rpcOk(res, await dispatchService.rpc(fn.slice(8), p || {}));
 
   switch (fn) {
     case 'pos_ping':

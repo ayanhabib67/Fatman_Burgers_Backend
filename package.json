@@ -13,6 +13,8 @@
     "test:hr": "node src/modules/hr/tests/slice1.test.js",
     "test:hr:slice2": "node src/modules/hr/tests/slice2.test.js",
     "test:hr:slice3": "node src/modules/hr/tests/slice3.test.js",
+    "seed-delivery-dev": "node src/scripts/seed-delivery-dev.js",
+    "test:delivery": "node src/modules/delivery/tests/delivery.test.js",
     "zk:test": "node src/scripts/zk-test.js"
   },
   "keywords": [

@@ -28,6 +28,12 @@ const config = {
   /** Set false on Hostinger ADMS-only production to stop LAN TCP pull noise. */
   zkPullEnabled: String(process.env.ZK_PULL_ENABLED || 'true').toLowerCase() !== 'false',
 
+  /* Orders from the customer website and the riders' app. Off unless set to true: then /web, /rider and the
+     till's Delivery tab answer "off", and nothing else changes. */
+  webOrders: String(process.env.WEB_ORDERS_ENABLED || '').toLowerCase() === 'true',
+  /** Browser key for Google Maps on the till and /rider/. Empty: those pages draw a plain map of the area. */
+  googleMapsKey: process.env.GOOGLE_MAPS_BROWSER_KEY || '',
+
   /* Cloudinary — till day-close bank transfer slips (secret stays on the server). */
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
