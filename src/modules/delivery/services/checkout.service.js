@@ -149,7 +149,7 @@ const view = async (w) => {
     times: Object.fromEntries(Object.entries(t).filter(([, v]) => v).map(([k, v]) => [k, new Date(v).getTime()])),
     name: w.customer.name, phone: w.customer.phone,
     to: w.service === 'delivery' ? { ...w.address, pin: w.pin } : null,
-    items: w.lines.map((l) => ({ n: l.n, q: l.q, p: l.p, key: l.key || '', parts: (l.parts || []).map((p) => p.n), mods: (l.mods || []).map((m) => m.n), note: l.note || '' })),
+    items: w.lines.map((l) => ({ n: l.n, q: l.q, p: l.p, key: l.key || '', parts: (l.parts || []).map((p) => (p.q * l.q > 1 ? `${p.q * l.q}× ${p.n}` : p.n)), mods: (l.mods || []).map((m) => m.n), note: l.note || '' })),
     food: w.food, rate: w.rate, tax: w.tax, discount: w.discount, fee: w.fee, total: w.total, pay: Math.round(w.total), method: w.method,
     paid: ['collected', 'handed', 'paid'].includes(w.pay.state),
     shopPhone: s.phone, branch: s.branch,
