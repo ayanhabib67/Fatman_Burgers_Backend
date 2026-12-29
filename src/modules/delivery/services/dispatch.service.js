@@ -84,6 +84,7 @@ const queue = async (s, p) => {
     })),
     shop: { open: cfg.open, why: await setup.closedWhy(s.outlet, cfg), missing: setup.missing(cfg), branch: cfg.branch, area: cfg.area, acceptMins: cfg.acceptMins },
     mapsKey: config.googleMapsKey,
+    mapbox: config.mapboxToken,
     may: Object.fromEntries(['accept', 'dispatch', 'cash', 'riders', 'setup'].map((a) => [a, s.may(a) && (s.owner || !['riders', 'setup'].includes(a))])),
     now,
   };

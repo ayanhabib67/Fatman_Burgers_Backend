@@ -5,7 +5,7 @@ const RiderSession = require('../models/RiderSession');
 const { sha, randomToken } = require('../../../shared/utils/crypto');
 const { gone } = require('./posBridge.service');
 const { isPlace } = require('./geo');
-const { OUTLET } = require('./setup.service');
+const { OUTLET, getSetup } = require('./setup.service');
 const { clean, mobile, entry, push } = require('./util');
 
 /* The rider's phone. Every call is checked against the order's rider AND its trip number, so once an order is given to
@@ -67,11 +67,12 @@ const job = (w) => ({
 /** Everything on the rider's screen, read from the server: a reload or another phone shows the same. */
 const me = async (r) => {
   const id = String(r._id);
-  const [jobs, done, held] = await Promise.all([
+  const [jobs, done, held, shop] = await Promise.all([
     WebOrder.find({ outlet: r.outlet, 'delivery.rider': id, 'delivery.status': { $in: LIVE }, status: { $in: WebOrder.OPEN } }).sort({ 'delivery.since': 1 }).lean(),
     WebOrder.find({ outlet: r.outlet, 'delivery.rider': id, 'delivery.status': 'delivered', createdAt: { $gt: new Date(Date.now() - 14 * 86400000) } })
       .select('pos.no ref address.phaseLabel total pay times').sort({ createdAt: -1 }).limit(60).lean(),
     WebOrder.aggregate([{ $match: { outlet: r.outlet, 'pay.state': 'collected', 'pay.rider': id } }, { $group: { _id: null, sum: { $sum: '$pay.amount' }, n: { $sum: 1 } } }]),
+    getSetup(r.outlet),
   ]);
   await Rider.updateOne({ _id: r._id }, { $set: { seenAt: new Date() } });
   return {
@@ -80,6 +81,7 @@ const me = async (r) => {
     /* no address or phone of a customer once the order is delivered */
     history: done.map((w) => ({ ref: w.ref, no: w.pos.no, phase: w.address?.phaseLabel || '', at: w.times?.done ? new Date(w.times.done).getTime() : 0, cash: w.pay.rider ? w.pay.amount : 0, handed: w.pay.state === 'handed', prepaid: !w.pay.rider })),
     held: { sum: held[0]?.sum || 0, n: held[0]?.n || 0 },
+    branch: shop.branch || null, // the start of the route on the rider's map
     now: Date.now(),
   };
 };

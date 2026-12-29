@@ -60,7 +60,7 @@ rider.post('/logout', run(async (req) => {
 
 const router = express.Router();
 /* the browser key for Google Maps on the till and the rider's page; restricted by site in Google's console */
-router.get('/maps-key', (req, res) => res.json({ ok: true, key: config.googleMapsKey }));
+router.get('/maps-key', (req, res) => res.json({ ok: true, key: config.googleMapsKey, mapbox: config.mapboxToken }));
 router.use('/web', web);
 router.use('/rider', rider);
 
