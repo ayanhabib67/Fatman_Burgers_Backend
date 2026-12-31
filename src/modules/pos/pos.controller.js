@@ -10,6 +10,7 @@ const uploadService = require('./services/upload.service');
 const gasService = require('./services/gas.service');
 const reviewService = require('./services/review.service');
 const dispatchService = require('../delivery/services/dispatch.service');
+const reportService = require('./services/report.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -207,6 +208,18 @@ const deleteImage = asyncHandler(async (req, res) => {
   return rpcOk(res, { ok: true, ...data });
 });
 
+/* a file when all is well, the till's usual { ok: false, error } when not */
+const salesReport = asyncHandler(async (req, res) => {
+  const out = await reportService.salesReport(payload(req) || {});
+  if (!out.ok) return rpcOk(res, out);
+  res.set({
+    'Content-Type': out.type,
+    'Content-Disposition': `attachment; filename="${out.name}"`,
+    'Cache-Control': 'no-store',
+  });
+  return res.send(out.file);
+});
+
 module.exports = {
   ping,
   login,
@@ -217,5 +230,6 @@ module.exports = {
   upsertMenuItem,
   uploadImage,
   deleteImage,
+  salesReport,
   rpcDispatch,
 };
