@@ -9,6 +9,7 @@ const {
   upsertMenuItem,
   uploadImage,
   deleteImage,
+  salesReport,
   rpcDispatch,
 } = require('./pos.controller');
 
@@ -33,6 +34,9 @@ router.post('/menu/upsert', upsertMenuItem);
 // Day-close bank slip photos → Cloudinary (secret stays on server)
 router.post('/upload/image', uploadImage);
 router.post('/upload/delete', deleteImage);
+
+// The sales report as a file: PDF or Excel (31 Dec 2026)
+router.post('/report/sales', salesReport);
 
 // Supabase-shaped compatibility surface used by the till client
 router.post('/rpc/:fn', rpcDispatch);

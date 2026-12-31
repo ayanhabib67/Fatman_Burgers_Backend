@@ -107,6 +107,7 @@ const DEPARTMENTS = [
       ]),
       page('gas', 'Gas', 'Gas cylinders and usage'),
       page('reviews', 'Reviews', 'What customers said'),
+      page('reports', 'Sales report', 'Download sales, tax, discounts and every expense, staff pay included, as PDF or Excel', [], 'Reports'),
       page('settings', 'Settings', 'Waiters, printer, PINs and backup', [
         a('waiters', 'Waiters and tablet PINs'),
         a('pins', 'Change the Counter PIN'),
@@ -160,7 +161,9 @@ for (const d of DEPARTMENTS) {
 }
 const VALID = new Set(ALL);
 
-const under = (...departments) => ALL.filter((k) => departments.includes(k.split('.')[0]));
+/* The report shows everything at once, what staff were paid too: no role brings it, the super admin gives it by hand. */
+const BY_HAND = new Set(['pos.reports']);
+const under = (...departments) => ALL.filter((k) => departments.includes(k.split('.')[0]) && !BY_HAND.has(k));
 
 /* One-tap starting points. The person can be changed afterwards, switch by switch. */
 const ROLES = [
