@@ -83,4 +83,15 @@ const personMonth = (emp, rows, month, now) => {
   return { emp, sum, days };
 };
 
-module.exports = { personMonth, daysOf, dayOf };
+/*
+ * Office accounts do not clock in, so a month without them is not a month of absence: the super admin, and anyone with no
+ * working days set (none chosen, or every day off). One punch or leave in the month and they are staff like the others.
+ */
+const noWorkingDays = (emp) =>
+  (!emp.weeklyRoster?.length && !emp.shift?.workingDays?.length) ||
+  [0, 1, 2, 3, 4, 5, 6].every((wd) => isOffDay(emp, `2026-02-0${wd + 1}`)); // 1 Feb 2026 is a Sunday
+const AWAY = ['Leave', 'Lieu', 'Official-leave'];
+const isOfficeOnly = (emp, rows) =>
+  (emp.hrRole === 'admin' || noWorkingDays(emp)) && !rows.some((r) => r.timeIn || r.timeOut || AWAY.includes(r.status));
+
+module.exports = { personMonth, isOfficeOnly, daysOf, dayOf };

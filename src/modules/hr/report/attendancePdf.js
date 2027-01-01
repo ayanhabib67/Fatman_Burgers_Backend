@@ -48,12 +48,13 @@ const notes = (r) =>
     'Present counts the late and left-early days too. Hours after midnight belong to the day the duty began.',
     r.today.startsWith(r.month) ? `The month is not over: this is up to ${dayText(r.today)}, and hours of people still inside are counted up to now.` : '',
     r.people.some((p) => p.emp.status === 'inactive') ? 'People marked "not active" worked in this month; days after they left still count as absent.' : '',
+    r.leftOut?.length ? `Left out, as they do not clock in: ${r.leftOut.join(', ')}.` : '',
     `Made on ${madeText(r.now)}.`,
   ]
     .filter(Boolean)
     .join(' ');
 
-/** r = { month, from, to, today, now, people: [personMonth], one } */
+/** r = { month, from, to, today, now, people: [personMonth], one, leftOut: [names] } */
 const attendancePdf = (r) => {
   const period = periodText(r.from, r.today.startsWith(r.month) ? r.today : r.to);
   const title = r.one ? `${nameOf(r.people[0].emp)}: attendance` : 'Fatman Burgers: Attendance';
