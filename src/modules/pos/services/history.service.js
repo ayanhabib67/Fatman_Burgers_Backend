@@ -157,7 +157,11 @@ const stockRows = async (p = {}) => {
   const from = String(p.from || ''), to = String(p.to || '');
   if (!DAY_RE.test(from) || !DAY_RE.test(to) || from > to || plusDays(from, STOCK_SPAN) < to) return { ok: false, error: 'bad_days' };
 
-  const { outlet } = device;
+  return { ok: true, from, to, ...(await stockBetween(device.outlet, from, to)) };
+};
+
+/** The rows themselves, for the register on the till and for the Inventory report (report.service). */
+const stockBetween = async (outlet, from, to) => {
   const floor = plusDays(from, -STOCK_BACK);
   const cameIn = { $or: [{ kind: 'expenses', 'data.s': { $gt: 0 } }, { kind: 'stockmoves', 'data.kind': 'in' }] };
   const [counts, arrivals] = await Promise.all([
@@ -197,9 +201,6 @@ const stockRows = async (p = {}) => {
   const held = new Set(moves.map((r) => String(r.data.id)));
 
   return {
-    ok: true,
-    from,
-    to,
     start,
     moves: [...counts.map((c) => c.data).filter((d) => !held.has(String(d.id))), ...moves.map((r) => r.data)],
     ins: ins.map((r) => r.data),
@@ -210,4 +211,4 @@ const stockRows = async (p = {}) => {
   };
 };
 
-module.exports = { history, creditMonth, today, stockRows };
+module.exports = { history, creditMonth, today, stockRows, stockBetween };

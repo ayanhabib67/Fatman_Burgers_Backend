@@ -227,7 +227,7 @@ const salesReport = asyncHandler(async (req, res) => {
   const out = await reportService.salesReport(payload(req) || {});
   if (!out.ok) return rpcOk(res, out);
   const p = payload(req);
-  await tillDid(await deviceFor(p), { area: 'money', text: `Downloaded the sales report, ${p.from} to ${p.to} (${p.format === 'pdf' ? 'PDF' : 'Excel'})` });
+  await tillDid(await deviceFor(p), { area: 'money', text: `Downloaded ${out.what}, ${p.from} to ${p.to} (${p.format === 'pdf' ? 'PDF' : 'Excel'})` });
   res.set({
     'Content-Type': out.type,
     'Content-Disposition': `attachment; filename="${out.name}"`,

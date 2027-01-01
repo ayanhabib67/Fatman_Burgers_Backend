@@ -112,7 +112,7 @@ const DEPARTMENTS = [
       ]),
       page('gas', 'Gas', 'Gas cylinders and usage'),
       page('reviews', 'Reviews', 'What customers said'),
-      page('reports', 'Sales report', 'Download sales, tax, discounts and every expense, staff pay included, as PDF or Excel', [], 'Reports'),
+      page('reports', 'Sales report', 'Download sales, tax, discounts and every expense, staff pay included, as PDF or Excel, and a report of each other page they can open', [], 'Reports'),
       page('settings', 'Settings', 'Waiters, printer, PINs and backup', [
         a('waiters', 'Waiters and tablet PINs'),
         a('pins', 'Change the Counter PIN'),

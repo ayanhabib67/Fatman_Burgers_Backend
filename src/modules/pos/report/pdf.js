@@ -1,133 +1,16 @@
-const PDFDocument = require('pdfkit');
+const { pdfFile, n0, pct } = require('./pdfKit');
 const { dayText, shortDay, periodText, madeText, ratesText, orderNo, count, notesOf } = require('./words');
 
-const INK = '#1a1a1a';
-const NAVY = '#1f3a5f';
-const SOFT = '#5b6470';
-const LINE = '#d5dbe3';
-const BAND = '#e8edf3';
-const M = 40; // page margin
-const FOOT = 34;
-
-/* The PDF's own fonts hold Latin letters only: anything else a name has is shown as ? (Excel keeps it). */
-const latin = (v) =>
-  String(v ?? '')
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .normalize('NFC')
-    .replace(/[^\x20-\x7e\xa0-\xff–—•…]+/g, '?');
-const n0 = (v) => {
-  const n = Math.round(Number(v) || 0);
-  return n ? n.toLocaleString('en-US') : '-';
-};
-const pct = (part, whole) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : '-');
-
+/* The full sales report. One section on its own is sectionFile.js. */
 const reportPdf = (f) =>
-  new Promise((resolve, reject) => {
-    const title = `Fatman Burgers, ${periodText(f.from, f.to)}`;
-    const doc = new PDFDocument({ size: 'A4', margins: { top: M, left: M, right: M, bottom: 0 }, bufferPages: true, info: { Title: `${title}: sales report` } });
-    const chunks = [];
-    doc.on('data', (c) => chunks.push(c));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
-
-    const width = doc.page.width - 2 * M;
-    const bottom = doc.page.height - M - FOOT / 2;
-    let y = M;
-    const font = (bold, size, color = INK) => doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size).fillColor(color);
-    const page = () => {
-      doc.addPage();
-      y = M;
-    };
-    const room = (h) => {
-      if (y + h > bottom) page();
-    };
-
-    /* one line in a cell, shortened when it does not fit */
-    const cell = (value, x, w, align) => {
-      let s = latin(value);
-      if (doc.widthOfString(s) > w) {
-        while (s && doc.widthOfString(`${s}…`) > w) s = s.slice(0, -1);
-        s = `${s.trimEnd()}…`;
-      }
-      const left = align === 'right' ? x + w - doc.widthOfString(s) : x;
-      doc.text(s, left, y + 4, { lineBreak: false });
-    };
-
-    const heading = (words, note = '', keep = 80) => {
-      room(keep);
-      font(true, 13, NAVY).text(latin(words), M, y, { width });
-      y = doc.y + 2;
-      if (note) {
-        font(false, 8.5, SOFT).text(latin(note), M, y, { width });
-        y = doc.y;
-      }
-      y += 6;
-    };
-
-    /* cols: [title, share of the width, 'right'?]; rows: arrays, or { band: [...] } for a sub-heading or subtotal */
-    const table = (cols, rows, total, { size = 8.5, h = 16 } = {}) => {
-      const shares = cols.reduce((n, c) => n + c[1], 0);
-      const at = [];
-      let x = M;
-      for (const c of cols) {
-        const w = (c[1] / shares) * width;
-        at.push([x + 5, w - 10, c[2] || 'left']);
-        x += w;
-      }
-      const line = (cells) => cells.forEach((v, i) => v !== '' && v != null && cell(v, ...at[i]));
-      const head = () => {
-        doc.rect(M, y, width, h + 1).fill(NAVY);
-        font(true, size, '#ffffff');
-        line(cols.map((c) => c[0]));
-        y += h + 1;
-      };
-      room(h * 3);
-      head();
-      const next = (need) => {
-        if (y + need <= bottom) return;
-        page();
-        head();
-      };
-      rows.forEach((r) => {
-        const band = r.band;
-        next(band ? h * 2 : h); // a sub-heading is not left alone at the foot of a page
-        if (band) doc.rect(M, y, width, h).fill(BAND);
-        font(Boolean(band), size);
-        line(band || r);
-        doc.moveTo(M, y + h).lineTo(M + width, y + h).lineWidth(0.4).strokeColor(LINE).stroke();
-        y += h;
-      });
-      if (total) {
-        next(h + 1);
-        doc.rect(M, y, width, h + 1).fill(BAND);
-        doc.moveTo(M, y).lineTo(M + width, y).lineWidth(1).strokeColor(NAVY).stroke();
-        font(true, size, NAVY);
-        line(total);
-        y += h + 1;
-      }
-      y += 16;
-    };
-    const R = 'right';
+  pdfFile(`Fatman Burgers, ${periodText(f.from, f.to)}`, 'sales report', ({ top, cards, heading, table, say, page }) => {
     const t = f.totals;
     const d = f.discounts;
+    const R = 'right';
 
     /* ---- page 1: the period at a glance, then day by day ---- */
-    font(true, 19, NAVY).text('Fatman Burgers: sales report', M, y);
-    y = doc.y + 2;
-    font(true, 11).text(periodText(f.from, f.to), M, y);
-    y = doc.y + 2;
-    font(false, 8.5, SOFT).text(latin(`${notesOf(f).join(' ')} Made on ${madeText(f.madeAt)}.`), M, y, { width });
-    y = doc.y + 10;
-    const cards = [['Sales before tax', t.net], ['Tax', t.tax], ['Total sales with tax', t.total], ['Discounts given', t.discount], ['Expenses', t.expenses]];
-    const cw = (width - 8 * (cards.length - 1)) / cards.length;
-    cards.forEach(([name, v], i) => {
-      const x = M + i * (cw + 8);
-      doc.roundedRect(x, y, cw, 42, 4).fill(BAND);
-      font(false, 7.5, SOFT).text(name, x + 7, y + 8, { lineBreak: false });
-      font(true, 11.5, NAVY).text(`Rs ${n0(v)}`, x + 7, y + 21, { lineBreak: false });
-    });
-    y += 58;
+    top('Fatman Burgers: sales report', periodText(f.from, f.to), `${notesOf(f).join(' ')} Made on ${madeText(f.madeAt)}.`);
+    cards([['Sales before tax', t.net], ['Tax', t.tax], ['Total sales with tax', t.total], ['Discounts given', t.discount], ['Expenses', t.expenses]].map(([name, v]) => [name, `Rs ${n0(v)}`]));
 
     heading('Day by day: sales, tax, discounts and expenses');
     table(
@@ -189,8 +72,7 @@ const reportPdf = (f) =>
     const share = pct(t.discount, t.menu);
     heading('Discounts given', `Rs ${n0(t.discount)} on ${count(d.list.length, 'order')}, ${share} of the menu price of everything sold.`);
     if (!d.list.length) {
-      font(false, 9, SOFT).text('No discounts in this period.', M, y);
-      y = doc.y + 14;
+      say('No discounts in this period.');
     } else {
       table(
         [['Kind of discount', 32], ['Rate', 10, R], ['Orders', 10, R], ['Menu price', 16, R], ['Discount', 16, R]],
@@ -232,7 +114,7 @@ const reportPdf = (f) =>
         { size: 8.2, h: 14.5 }
       );
     } else {
-      font(false, 9, SOFT).text('No expenses in this period.', M, y);
+      say('No expenses in this period.');
     }
 
     /* ---- the last page: all totals ---- */
@@ -259,17 +141,6 @@ const reportPdf = (f) =>
       ...(f.bestDay ? [[`Highest sales day: ${dayText(f.bestDay.day)}`, n0(f.bestDay.total)], [`Lowest sales day: ${dayText(f.worstDay.day)}`, n0(f.worstDay.total)]] : []),
       ...(f.topExpenseDay ? [[`Highest expense day: ${dayText(f.topExpenseDay.day)}`, n0(f.topExpenseDay.expenses)]] : []),
     ]);
-
-    const { count: pages } = doc.bufferedPageRange();
-    for (let i = 0; i < pages; i++) {
-      doc.switchToPage(i);
-      const fy = doc.page.height - FOOT;
-      font(false, 8, SOFT);
-      doc.text(title, M, fy, { lineBreak: false });
-      const s = `Page ${i + 1} of ${pages}`;
-      doc.text(s, M + width - doc.widthOfString(s), fy, { lineBreak: false });
-    }
-    doc.end();
   });
 
 module.exports = { reportPdf };

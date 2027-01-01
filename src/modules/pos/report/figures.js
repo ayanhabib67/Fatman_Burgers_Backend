@@ -174,6 +174,7 @@ const buildFigures = ({ from, to, orders, expenses, openDay = '' }) => {
     records: d.orders.length,
     ...money(d.orders),
     pay: Object.fromEntries(PAYMENTS.map(([k]) => [k, r2(sum(d.orders.filter((o) => payOf(o) === k), (o) => o.total))])),
+    taxBy: Object.fromEntries(PAYMENTS.map(([k]) => [k, r2(sum(d.orders.filter((o) => payOf(o) === k), (o) => o.tax?.tax))])),
     expenses: r2(sum(d.expenses, (e) => e.amount)),
     expenseLines: d.expenses,
   }));
