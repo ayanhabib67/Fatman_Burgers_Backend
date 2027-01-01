@@ -5,6 +5,7 @@ const { bumpSeq, getAuth, getEpoch } = require('./settings.service');
 const { findActiveDevice, livePerson, publicRights } = require('./auth.service');
 const WaiterPin = require('../models/WaiterPin');
 const { kitchenState, stationSeen } = require('./kitchen.service');
+const { creditItems } = require('./vendor.service');
 const { withOutletLock } = require('../../../shared/utils/outletLock');
 
 const PULL_LIMIT = 400;
@@ -163,6 +164,7 @@ const sync = async (p = {}) => {
       skipped,
       rejected,
       kitchen: await kitchenState(device.outlet),
+      credit: device.role === 'waiter' ? undefined : await creditItems(device.outlet),
       account: device.rights ? publicRights(device.rights) : undefined,
       staff: device.role === 'waiter' ? { id: device.staffId, name: device.staffName } : undefined,
       now: Date.now(),

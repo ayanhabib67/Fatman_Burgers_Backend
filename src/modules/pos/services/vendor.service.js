@@ -1,5 +1,6 @@
 const Vendor = require('../models/Vendor');
 const VendorPayment = require('../models/VendorPayment');
+const Record = require('../models/Record');
 const { findActiveDevice } = require('./auth.service');
 const { tillDid } = require('../../activity/record');
 const { diff, pkr } = require('../../activity/tillWords');
@@ -9,6 +10,11 @@ const { diff, pkr } = require('../../activity/tillWords');
  * it with the days and the material it was for. This is a book of its own: a payment here is not an expense
  * and does not touch the drawer, because the same material is often logged as an expense when it comes in.
  * It is kept out of pos_sync, so payments never reach the counter's tills. POS Admin sign-in only.
+ *
+ * A vendor with a limit brings its goods on credit. What is owed is always worked out, never stored: what was
+ * owed on the first day, plus the stock that came in since (the till's own entries, so nobody types it twice),
+ * less the payments. Stock paid with cash from the drawer was paid on the spot, so it is not owed. A delivery
+ * removed or priced later is right at once, because there is no second copy.
  */
 const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const isDay = (d) => DAY_RE.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
@@ -27,7 +33,12 @@ const todayIso = () => new Date(Date.now() + TZ_MS).toISOString().slice(0, 10);
 const NAMES = { Cash: 'By cash', Cheque: 'By cheque', Transfer: 'By account transfer' };
 
 /* the lines on the super admin's Activity page */
-const VENDOR = [['Name', (v) => v.name], ['Phone', (v) => v.phone], ['Supplies', (v) => v.supplies]];
+const VENDOR = [
+  ['Name', (v) => v.name], ['Phone', (v) => v.phone], ['Supplies', (v) => v.supplies],
+  ['Credit limit', (v) => v.limit || undefined, pkr], ['Remind from', (v) => v.warnAt || undefined, pkr],
+  ['Owed at the start', (v) => (v.limit ? v.opening : undefined), pkr], ['Counted from', (v) => v.since || undefined],
+  ['Stock items', (v) => (v.itemNames || []).join(', ') || undefined],
+];
 const PAYMENT = [
   ['Amount', (r) => r.amount, pkr],
   ['Paid on', (r) => r.day],
@@ -51,7 +62,69 @@ const owner = async (p, ...keys) => {
   return { device, by: device.rights?.name || 'Owner', account: device.rights?.id || '' };
 };
 
-const vendorOut = (v) => ({ id: v.id, name: v.name, phone: v.phone, supplies: v.supplies, addedBy: v.addedBy, addedAt: +v.createdAt });
+const vendorOut = (v) => ({
+  id: v.id, name: v.name, phone: v.phone, supplies: v.supplies, addedBy: v.addedBy, addedAt: +v.createdAt,
+  limit: v.limit || 0, warnAt: v.warnAt || 0, opening: v.opening || 0, since: v.since || '', items: v.items || [],
+});
+
+/* ---------- buying on credit ---------- */
+const itemNames = async (outlet, ids) => {
+  const rows = await Record.find({ outlet, kind: 'stock', id: { $in: (ids || []).map(String) } }).select('data.name').lean();
+  return rows.map((r) => r.data.name);
+};
+
+/** The stock a credit vendor brought since its first day, newest first. `owed` is false for what the drawer paid. */
+const deliveriesOf = async (outlet, v) => {
+  if (!v.limit || !v.items?.length) return [];
+  const rows = await Record.find({ outlet, kind: 'expenses', day: { $gte: v.since }, 'data.s': { $in: v.items }, 'data.deleted': { $ne: true } }).select('day data').lean();
+  return rows
+    .map(({ day, data: e }) => ({
+      id: String(e.id), day, name: text(e.name, 80), amount: r2(Number(e.amount) || 0), by: text(e.by, 30), time: text(e.time, 30),
+      owed: e.till === false, noPrice: !(Number(e.amount) > 0),
+    }))
+    .sort((a, b) => b.day.localeCompare(a.day) || Number(b.id) - Number(a.id));
+};
+
+/** What is owed to a credit vendor now; null for one that is not on credit. */
+const creditOf = async (outlet, v, deliveries) => {
+  if (!v.limit) return null;
+  const [came, paid] = await Promise.all([
+    deliveries || deliveriesOf(outlet, v),
+    VendorPayment.aggregate([{ $match: { outlet, vendor: v.id, gone: false, day: { $gte: v.since } } }, { $group: { _id: null, n: { $sum: '$amount' } } }]),
+  ]);
+  const owing = came.filter((d) => d.owed);
+  const brought = r2(owing.reduce((n, d) => n + d.amount, 0));
+  const payments = r2(paid[0]?.n || 0);
+  const owed = r2(v.opening + brought - payments);
+  return { owed, brought, payments, noPrice: owing.filter((d) => d.noPrice).length, level: owed >= v.limit ? 'over' : owed >= v.warnAt ? 'warn' : '' };
+};
+
+/** Credit vendors that have reached their reminder: asked for when someone signs in. */
+const due = async (p = {}) => {
+  const { device, error } = await owner(p, 'pos.vendors');
+  if (error) return { ok: false, error };
+  const { outlet } = device;
+  const rows = await Vendor.find({ outlet, gone: false, limit: { $gt: 0 } }).lean();
+  const all = await Promise.all(rows.map(async (v) => ({ id: v.id, name: v.name, limit: v.limit, credit: await creditOf(outlet, v) })));
+  return { ok: true, due: all.filter((v) => v.credit.level).sort((a, b) => b.credit.owed - a.credit.owed) };
+};
+
+/** The stock items that come on credit, for the tills: their form then starts without "paid from the till". */
+const creditItems = async (outlet) => (await Vendor.find({ outlet, gone: false, limit: { $gt: 0 } }).select('items').lean()).flatMap((v) => v.items || []);
+
+const readCredit = async (p, outlet, id) => {
+  const limit = r2(Number(p.limit) || 0);
+  if (!limit) return { v: { limit: 0, warnAt: 0, opening: 0, since: '', items: [] } };
+  const v = { limit, warnAt: r2(Number(p.warnAt) || 0), opening: r2(Number(p.opening) || 0), since: String(p.since || ''), items: [...new Set((Array.isArray(p.items) ? p.items : []).map(Number).filter((n) => n > 0))].slice(0, 60) };
+  if (!(limit > 0 && limit <= MAX_AMOUNT)) return { error: 'bad_limit' };
+  if (!(v.warnAt > 0 && v.warnAt <= limit)) return { error: 'bad_warn' };
+  if (!(Math.abs(v.opening) <= MAX_AMOUNT)) return { error: 'bad_opening' };
+  if (!isDay(v.since) || v.since > todayIso()) return { error: 'bad_since' };
+  if (!v.items.length) return { error: 'no_items' };
+  /* one delivery is owed to one vendor */
+  if (await Vendor.exists({ outlet, gone: false, id: { $ne: id }, limit: { $gt: 0 }, items: { $in: v.items } })) return { error: 'item_taken' };
+  return { v };
+};
 const paymentOut = (r) => ({
   id: r.id, vendor: r.vendor, ...pick(r), enteredBy: r.enteredBy, enteredAt: +r.createdAt,
   editedBy: r.editedBy || '', editedAt: r.editedAt ? +r.editedAt : 0,
@@ -72,6 +145,7 @@ const list = async (p = {}) => {
     VendorPayment.distinct('paidBy', { outlet, gone: false }),
   ]);
   const by = new Map(sums.map((s) => [s._id, s]));
+  const credit = new Map(await Promise.all(vendors.filter((v) => v.limit).map(async (v) => [v.id, await creditOf(outlet, v)])));
   return {
     ok: true,
     today: todayIso(),
@@ -79,7 +153,7 @@ const list = async (p = {}) => {
     vendors: vendors
       .map((v) => {
         const s = by.get(v.id);
-        return { ...vendorOut(v), total: r2(s?.total || 0), count: s?.count || 0, last: s?.last || '', lastAmount: s?.lastAmount || 0, lastTo: s?.lastTo || '' };
+        return { ...vendorOut(v), total: r2(s?.total || 0), count: s?.count || 0, last: s?.last || '', lastAmount: s?.lastAmount || 0, lastTo: s?.lastTo || '', credit: credit.get(v.id) || null };
       })
       .sort((a, b) => a.name.localeCompare(b.name)),
   };
@@ -92,7 +166,8 @@ const history = async (p = {}) => {
   const vendor = await Vendor.findOne({ outlet: device.outlet, id: String(p.vendor || ''), gone: false }).lean();
   if (!vendor) return { ok: false, error: 'no_vendor' };
   const rows = await VendorPayment.find({ outlet: device.outlet, vendor: vendor.id, gone: false }).sort({ day: -1, createdAt: -1 }).lean();
-  return { ok: true, vendor: vendorOut(vendor), payments: rows.map(paymentOut) };
+  const deliveries = await deliveriesOf(device.outlet, vendor);
+  return { ok: true, vendor: vendorOut(vendor), payments: rows.map(paymentOut), deliveries, credit: await creditOf(device.outlet, vendor, deliveries) };
 };
 
 const saveVendor = async (p = {}) => {
@@ -106,13 +181,20 @@ const saveVendor = async (p = {}) => {
   const set = { name, nameKey: keyOf(name), phone: text(p.phone, 30), supplies: text(p.supplies, 80) };
   const was = await Vendor.findOne({ outlet, id }).lean();
   if (was?.gone) return { ok: false, error: 'no_vendor' };
+  /* a page opened before credit existed does not know it, and must not switch it off */
+  if (p.limit !== undefined) {
+    const { v, error: wrong } = await readCredit(p, outlet, id);
+    if (wrong) return { ok: false, error: wrong };
+    Object.assign(set, v);
+  }
   try {
     const row = await Vendor.findOneAndUpdate(
       { outlet, id, gone: false },
       { $set: set, $setOnInsert: { addedBy: by } },
       { upsert: true, returnDocument: 'after' }
     ).lean();
-    const details = diff(was, row, VENDOR);
+    const named = async (v) => v && { ...v, itemNames: await itemNames(outlet, v.items) };
+    const details = diff(await named(was), await named(row), VENDOR);
     if (details.length) await log(device, was ? `Changed vendor ${row.name}` : `Added vendor ${row.name}`, details);
     return { ok: true, vendor: vendorOut(row) };
   } catch (e) {
@@ -204,4 +286,4 @@ const removePayment = async (p = {}) => {
   return { ok: true };
 };
 
-module.exports = { list, history, saveVendor, removeVendor, savePayment, removePayment };
+module.exports = { list, history, due, creditItems, saveVendor, removeVendor, savePayment, removePayment };

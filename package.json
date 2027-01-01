@@ -10,6 +10,7 @@
     "seed-hr": "node src/scripts/seed-hr.js",
     "seed-menu": "node src/scripts/seed-menu.js",
     "seed-pos-user": "node src/scripts/seed-pos-user.js",
+    "add-meat-vendor": "node src/scripts/add-meat-vendor.js",
     "test:hr": "node src/modules/hr/tests/slice1.test.js",
     "test:hr:slice2": "node src/modules/hr/tests/slice2.test.js",
     "test:hr:slice3": "node src/modules/hr/tests/slice3.test.js",

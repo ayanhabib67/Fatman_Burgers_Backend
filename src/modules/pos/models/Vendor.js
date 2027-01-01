@@ -9,6 +9,12 @@ const vendorSchema = new mongoose.Schema(
     nameKey: { type: String, required: true }, // the name as compared: one vendor, one entry
     phone: { type: String, default: '' },
     supplies: { type: String, default: '' },
+    /* buying on credit: what the vendor lets us owe (0: not on credit) and the amount the reminder starts at */
+    limit: { type: Number, default: 0 },
+    warnAt: { type: Number, default: 0 },
+    opening: { type: Number, default: 0 }, // already owed when `since` began
+    since: { type: String, default: '' }, // deliveries and payments count from this day
+    items: { type: [Number], default: [] }, // the stock items this vendor brings
     gone: { type: Boolean, default: false },
     addedBy: { type: String, default: '' },
   },

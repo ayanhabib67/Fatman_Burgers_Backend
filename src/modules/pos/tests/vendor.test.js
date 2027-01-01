@@ -15,6 +15,7 @@ const auth = require('../services/auth.service');
 auth.findActiveDevice = async () => device;
 const Vendor = require('../models/Vendor');
 const VendorPayment = require('../models/VendorPayment');
+const Record = require('../models/Record');
 const Activity = require('../../activity/Activity');
 const vendors = require('../services/vendor.service');
 const { ROLES } = require('../../access/catalogue');
@@ -31,7 +32,7 @@ const pay = (over) => ({
 
 (async () => {
   await mongoose.connect(uri);
-  await Promise.all([Vendor, VendorPayment, Activity].map(async (m) => { await m.init(); await m.deleteMany({}); }));
+  await Promise.all([Vendor, VendorPayment, Record, Activity].map(async (m) => { await m.init(); await m.deleteMany({}); }));
 
   device = null;
   assert.strictEqual((await vendors.list({})).error, 'auth');
@@ -98,6 +99,46 @@ const pay = (over) => ({
     'Farooq: Removed vendor Meat',
     'Farooq: Added vendor Meat',
   ]);
+
+  /* on credit: the till's own stock entries add to what is owed, payments bring it down */
+  const meat = { id: 'vendor-beef', name: 'Beef', limit: 500000, warnAt: 400000, opening: 100000, since: '2026-12-01', items: [202] };
+  for (const [over, error] of [
+    [{ limit: -5 }, 'bad_limit'], [{ warnAt: 600000 }, 'bad_warn'], [{ warnAt: 0 }, 'bad_warn'], [{ since: '2099-01-01' }, 'bad_since'], [{ items: [] }, 'no_items'],
+  ]) assert.strictEqual((await vendors.saveVendor({ ...meat, ...over })).error, error, JSON.stringify(over));
+  assert.ok((await vendors.saveVendor(meat)).ok);
+  assert.strictEqual((await vendors.saveVendor({ ...meat, id: 'vendor-beef2', name: 'Beef two' })).error, 'item_taken');
+  assert.deepStrictEqual(await vendors.creditItems('fatman'), [202]);
+  let rev = 0;
+  const came = (id, over) => {
+    const data = { id, s: 202, q: 10000, name: 'Beef mince, 10 kg', amount: 150000, iso: '2026-12-10', till: false, ...over };
+    return Record.findOneAndUpdate({ outlet: 'fatman', kind: 'expenses', id: String(id) }, { $set: { u: 1, rev: (rev += 1), day: data.iso, data } }, { upsert: true });
+  };
+  const owed = async () => (await vendors.history({ vendor: 'vendor-beef' })).credit;
+  await came(1);
+  await came(2, { till: true }); // paid from the drawer
+  await came(3, { till: undefined }); // an old entry: from the drawer too
+  await came(4, { iso: '2026-11-30' }); // before the first day: in the opening
+  await came(5, { s: 209 }); // not theirs
+  await came(6, { amount: 0, np: true }); // the bill has not come
+  assert.deepStrictEqual(await owed(), { owed: 250000, brought: 150000, payments: 0, noPrice: 1, level: '' });
+  assert.deepStrictEqual((await vendors.due({})).due, []);
+  await came(6, { amount: 150000 }); // priced later: exactly at the reminder
+  assert.strictEqual((await owed()).level, 'warn');
+  const d = (await vendors.due({})).due;
+  assert.deepStrictEqual([d.length, d[0].name, d[0].credit.owed, d[0].limit], [1, 'Beef', 400000, 500000]);
+  await came(7, { amount: 100000 });
+  assert.strictEqual((await owed()).level, 'over');
+  await came(7, { amount: 100000, deleted: true });
+  assert.strictEqual((await owed()).owed, 400000);
+  await vendors.savePayment(pay({ id: 'pay-beef-0', vendor: 'vendor-beef', amount: 70000, day: '2026-11-29', from: '2026-11-01', to: '2026-11-29' })); // before the first day
+  assert.strictEqual((await owed()).owed, 400000);
+  await vendors.savePayment(pay({ id: 'pay-beef-1', vendor: 'vendor-beef', amount: 300000 }));
+  assert.deepStrictEqual(await owed(), { owed: 100000, brought: 300000, payments: 300000, noPrice: 0, level: '' });
+  assert.deepStrictEqual((await vendors.due({})).due, []);
+  assert.ok((await vendors.saveVendor({ id: 'vendor-beef', name: 'Beef' })).ok);
+  assert.strictEqual((await owed()).owed, 100000, 'an older page does not switch credit off');
+  as('Manager', ['pos.today']);
+  assert.strictEqual((await vendors.due({})).error, 'not_allowed');
 
   const has = (role) => ROLES.find((r) => r.key === role).perms.includes('pos.vendors.pay');
   assert.deepStrictEqual([has('Partner'), has('Manager'), has('Counter')], [true, false, false]);
