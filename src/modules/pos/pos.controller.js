@@ -184,6 +184,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await vendorService.list(p || {}));
     case 'pos_spending': // all the money going out, for the same page
       return rpcOk(res, await spendingService.list(p || {}));
+    case 'pos_spending_entry':
+      return rpcOk(res, await spendingService.entry(p || {}));
     case 'pos_vendor_history':
       return rpcOk(res, await vendorService.history(p || {}));
     case 'pos_vendor_due':
