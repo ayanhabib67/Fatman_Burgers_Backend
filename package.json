@@ -14,6 +14,7 @@
     "test:hr": "node src/modules/hr/tests/slice1.test.js",
     "test:hr:slice2": "node src/modules/hr/tests/slice2.test.js",
     "test:hr:slice3": "node src/modules/hr/tests/slice3.test.js",
+    "test:hr:report": "node src/modules/hr/tests/attendanceReport.test.js",
     "test:activity": "node src/modules/activity/tests/activity.test.js",
     "test:report": "node src/modules/pos/tests/report.test.js",
     "test:vendor": "node src/modules/pos/tests/vendor.test.js",

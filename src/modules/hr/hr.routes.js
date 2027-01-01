@@ -72,6 +72,8 @@ router.post('/punches/manual', requireSuper, ctrl.createManualPunch);
 router.post('/attendance/run-worker', requireSuper, ctrl.runAttendanceWorker);
 router.post('/attendance/rebuild', requireSuper, ctrl.rebuildAttendanceDay);
 router.get('/attendance', everyoneWith('hr.attendance', 'hr.home'), ctrl.listAttendance);
+// A month as a PDF: everyone, or one person with ?employeeId= (1 Jan 2027)
+router.get('/attendance/report.pdf', everyoneWith('hr.attendance'), ctrl.attendanceReport);
 router.get('/presence', requirePerm('hr.board', 'hr.home'), ctrl.presenceNow);
 
 router.get('/dashboard', everyoneWith('hr.home'), ctrl.getDashboard);
