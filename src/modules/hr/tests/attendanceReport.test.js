@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { personMonth } = require('../report/monthDays');
+const { personMonth, isOfficeOnly } = require('../report/monthDays');
 const { attendancePdf } = require('../report/attendancePdf');
 
 /* The month report: days and totals as the person's HR page shows them. No database. */
@@ -23,6 +23,13 @@ const rows = [
   assert.deepStrictEqual(p.days.map((d) => d.kind), ['present', 'late', 'early', 'half', 'off', 'leave', 'present', 'present']);
   assert.deepStrictEqual(p.days.map((d) => d.inside), [false, false, false, false, false, false, false, true]);
   assert.strictEqual(personMonth(emp, [], '2026-12', now).sum.absent, 6, 'today of a night duty is not absent yet');
+
+  const punch = [row('05', 'Present', { timeIn: '16:00' })];
+  const allOff = { weeklyRoster: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, off: true })), shift: emp.shift };
+  const absent = [row('05', 'Absent')];
+  assert.ok([{ ...emp, hrRole: 'admin' }, {}, { weeklyRoster: [], shift: null }, allOff].every((e) => isOfficeOnly(e, absent)));
+  assert.ok([{ ...emp, hrRole: 'admin' }, {}, allOff].every((e) => !isOfficeOnly(e, punch) && !isOfficeOnly(e, [row('08', 'Leave')])));
+  assert.ok(!isOfficeOnly(emp, absent) && !isOfficeOnly({ shift: emp.shift }, []), 'staff who were absent stay in');
 
   const r = { month: '2026-12', from: '2026-12-01', to: '2026-12-31', today: '2026-12-10', now };
   for (const people of [[], [p], Array(30).fill(p)])
