@@ -19,6 +19,8 @@ const { diff, pkr } = require('../../activity/tillWords');
 const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const isDay = (d) => DAY_RE.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
 const ID_RE = /^[a-zA-Z0-9-]{8,40}$/;
+/* the Meat vendor (scripts/add-meat-vendor.js) is always there: nobody can remove it, the super admin neither */
+const BUILT_IN = new Set(['vendor-meat']);
 const METHODS = ['Cash', 'Cheque', 'Transfer'];
 const MAX_AMOUNT = 1e9;
 const MAX_QTY = 1e7;
@@ -64,7 +66,7 @@ const owner = async (p, ...keys) => {
 
 const vendorOut = (v) => ({
   id: v.id, name: v.name, phone: v.phone, supplies: v.supplies, addedBy: v.addedBy, addedAt: +v.createdAt,
-  limit: v.limit || 0, warnAt: v.warnAt || 0, opening: v.opening || 0, since: v.since || '', items: v.items || [],
+  limit: v.limit || 0, warnAt: v.warnAt || 0, opening: v.opening || 0, since: v.since || '', items: v.items || [], fixed: BUILT_IN.has(v.id),
 });
 
 /* ---------- buying on credit ---------- */
@@ -209,6 +211,7 @@ const removeVendor = async (p = {}) => {
   if (error) return { ok: false, error };
   const { outlet } = device;
   const id = String(p.id || '');
+  if (BUILT_IN.has(id)) return { ok: false, error: 'built_in' };
   if (await VendorPayment.exists({ outlet, vendor: id, gone: false })) return { ok: false, error: 'has_payments' };
   const row = await Vendor.findOneAndUpdate({ outlet, id, gone: false }, { $set: { gone: true } }).lean();
   if (!row) return { ok: false, error: 'no_vendor' };

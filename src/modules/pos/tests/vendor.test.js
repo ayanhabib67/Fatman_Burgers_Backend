@@ -82,9 +82,15 @@ const pay = (over) => ({
   assert.strictEqual((await vendors.savePayment(pay({ id: 'pay-0002' }))).error, 'bad_request', 'a removed payment does not come back');
   h = await vendors.history({ vendor: gas });
   assert.strictEqual(h.payments.length, 2);
-  await vendors.saveVendor({ id: 'vendor-meat', name: 'Meat' });
-  assert.ok((await vendors.removeVendor({ id: 'vendor-meat' })).ok);
+  await vendors.saveVendor({ id: 'vendor-veal', name: 'Meat' });
+  assert.ok((await vendors.removeVendor({ id: 'vendor-veal' })).ok);
   assert.ok((await vendors.saveVendor({ id: 'vendor-meat2', name: 'Meat' })).ok, 'the name is free again');
+
+  /* the built-in Meat vendor stays, whoever asks, and can still be edited */
+  await Vendor.create({ outlet: 'fatman', id: 'vendor-meat', name: 'Mutton', nameKey: 'mutton' });
+  assert.strictEqual((await vendors.removeVendor({ id: 'vendor-meat' })).error, 'built_in');
+  assert.ok((await vendors.list({})).vendors.find((x) => x.id === 'vendor-meat').fixed);
+  await Vendor.deleteOne({ id: 'vendor-meat' });
 
   /* one line for the super admin for each thing done, and none for the save sent twice */
   const lines = (await Activity.find({}).sort({ _id: 1 }).lean()).map((l) => `${l.name}: ${l.text}`);
