@@ -13,6 +13,7 @@ const leaveService = require('./services/leave.service');
 const holidayService = require('./services/holiday.service');
 const correctionService = require('./services/correction.service');
 const overtimeService = require('./services/overtime.service');
+const { attendanceReport: makeAttendanceReport } = require('./services/attendanceReport.service');
 const dashboardService = require('./services/dashboard.service');
 const zkAgentService = require('./services/zkAgent.service');
 const AttendanceDay = require('./models/AttendanceDay');
@@ -236,6 +237,13 @@ const listAttendance = asyncHandler(async (req, res) => {
     .limit(Number(req.query.limit) || 500)
     .lean();
   return ApiResponse.success(res, items);
+});
+
+const attendanceReport = asyncHandler(async (req, res) => {
+  const out = await makeAttendanceReport(req.hrUser, req.query);
+  await require('../activity/record').save({ account: String(req.hrUser._id), name: req.hrUser.displayName, area: 'staff', text: `Downloaded ${out.what}` });
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${out.name}"`, 'Cache-Control': 'no-store' });
+  return res.send(out.file);
 });
 
 const presenceNow = asyncHandler(async (req, res) => {
@@ -527,6 +535,7 @@ module.exports = {
   runAttendanceWorker,
   rebuildAttendanceDay,
   listAttendance,
+  attendanceReport,
   presenceNow,
   getDashboard,
   submitLeave,

@@ -3,6 +3,7 @@ const Employee = require('../hr/models/Employee');
 const Device = require('../pos/models/Device');
 const AppError = require('../../shared/errors/AppError');
 const { writeAudit } = require('../hr/services/audit.service');
+const { splitName } = require('../hr/services/employee.service');
 const { getSetting, setSetting } = require('../pos/services/settings.service');
 const { DEPARTMENTS, ROLES, cleanPerms, hasDepartment } = require('./catalogue');
 
@@ -208,13 +209,33 @@ const grant = async (actor, body = {}) => {
   return personRow(employee);
 };
 
+/** The name on the staff list, so it changes everywhere. Says whether it is a new one. */
+const rename = (employee, value) => {
+  const names = splitName({ displayName: String(value || '').replace(/\s+/g, ' ') });
+  if (!names.displayName) throw new AppError('Enter a name', 400);
+  if (names.displayName === nameOf(employee)) return false;
+  Object.assign(employee, names, { middleName: '' });
+  return true;
+};
+
 const edit = async (actor, id, body = {}) => {
   const employee = await findPerson(id);
   if (!employee.access) throw new AppError('This person has no access yet', 404);
+  const now = () => JSON.stringify([employee.workEmail, employee.access.role, [...cleanPerms(employee.access.perms)].sort(), employee.access.waiterId]);
+  const before = now();
+  const oldName = nameOf(employee);
+  const renamed = body.name !== undefined && rename(employee, body.name);
   if (body.email !== undefined) employee.workEmail = cleanEmail(body.email);
   const list = await setPerms(employee, body);
   await saveEmployee(employee);
-  await writeAudit({ employeeId: employee._id, actor, action: 'access', summary: `Changed permissions (${employee.access.role}): ${summaryOf(list)}` });
+  // written down as the same change made in Staff is
+  if (renamed) {
+    const name = nameOf(employee);
+    await writeAudit({ employeeId: employee._id, actor, action: 'edit', summary: `Updated ${name}: displayName`, meta: { changes: ['displayName'], details: [{ k: 'Name', from: oldName, to: name }] } });
+  }
+  if (!renamed || before !== now()) {
+    await writeAudit({ employeeId: employee._id, actor, action: 'access', summary: `Changed permissions (${employee.access.role}): ${summaryOf(list)}` });
+  }
   return personRow(employee);
 };
 
