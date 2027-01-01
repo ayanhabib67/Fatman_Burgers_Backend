@@ -5,7 +5,10 @@ const assert = require('assert');
 const { buildFigures } = require('../report/figures');
 const { reportPdf } = require('../report/pdf');
 const { reportXlsx } = require('../report/xlsx');
-const { cleanPerms, ROLES } = require('../../access/catalogue');
+const { SECTIONS } = require('../report/sections');
+const { sectionPdf, sectionXlsx } = require('../report/sectionFile');
+const { register } = require('../report/stockRegister');
+const { ALL, cleanPerms, ROLES } = require('../../access/catalogue');
 
 const og = { n: 'OG Smash Single', c: 'Burgers', p: 1000, q: 2 };
 const fries = { n: 'Salted Fries', c: 'Fries', p: 500, q: 1 };
@@ -95,6 +98,69 @@ const run = async () => {
     const xlsx = await reportXlsx(figures);
     assert.strictEqual(xlsx.subarray(0, 2).toString(), 'PK');
   }
+  /* ---- each section on its own ---- */
+  const person = { _id: 'p1', displayName: 'Atif', department: { name: 'Kitchen' } };
+  const shelf = [{ id: 201, name: 'buns', unit: 'pcs' }, { id: 202, name: 'mince', unit: 'g' }, { id: 203, name: 'never counted', unit: 'pcs' }];
+  const book = {
+    items: shelf, from: '2026-12-02', to: '2026-12-03', start: '2026-12-01',
+    recipes: [{ id: 'Burgers|OG', lines: [{ s: 201, q: 1 }, { s: 202, q: 90 }] }, { id: 'Add-ons|Patty', lines: [{ s: 202, q: 50 }] }, { id: 'Burgers|Old', deleted: true, lines: [{ s: 201, q: 9 }] }],
+    moves: [
+      { id: 10, iso: '2026-12-01', s: 201, kind: 'count', q: 100 },
+      { id: 30, iso: '2026-12-02', s: 201, kind: 'waste', q: -5 },
+      { id: 50, iso: '2026-12-03', s: 201, kind: 'count', q: 110 },
+      { id: 31, iso: '2026-12-02', s: 202, kind: 'count', q: 1000 },
+    ],
+    ins: [{ id: 25, iso: '2026-12-02', s: 201, q: 30, amount: 900 }],
+    orders: [
+      { id: 20, iso: '2026-12-01', items: [{ c: 'Burgers', n: 'OG', q: 2 }] },
+      { id: 40, iso: '2026-12-02', items: [{ c: 'Deals', n: 'Box', q: 2, parts: [{ c: 'Burgers', n: 'OG', q: 2 }], mods: [{ n: 'Patty' }] }, { c: 'Burgers', n: 'OG', q: 1, cancel: true }, { c: 'Burgers', n: 'Old', q: 1 }] },
+    ],
+  };
+  const stockRows = register(book);
+  const [buns, mince, never] = stockRows;
+  /* 98 to open with, 30 in, 5 wasted, 4 sold: 119 by the books and 110 counted */
+  assert.deepStrictEqual([buns.open, buns.inn, buns.waste, buns.sale, buns.gap, buns.close], [98, 30, 5, 4, -9, 110]);
+  assert.deepStrictEqual([mince.open, mince.sale, mince.close], [1000, 460, 540]);
+  assert.deepStrictEqual([never.open, never.close], [null, null]);
+
+  const data = {
+    figures: f,
+    voids: { rows: [{ ...orders[0], reason: 'Wrong items', voidedBy: 'Atif' }] },
+    unpaid: { rows: [orders[5]] },
+    credit: { rows: [{ ...orders[4], credit: { id: 1, name: 'Wahab', paid: { by: 'Salary', iso: '2026-12-04' } } }, { ...orders[4], credit: { id: 1, name: 'Wahab' } }] },
+    drawer: {
+      closes: [{ day: '2026-12-01', expected: 1000, counted: 900, by: 'Atif' }, { day: '2026-12-02', opening: 5 }],
+      moves: [{ id: 1, day: '2026-12-01', amount: -500, adv: 'Wahab' }, { id: 2, day: '2026-12-01', amount: -700, sir: true }, { id: 3, day: '2026-12-01', amount: 300, reason: 'Change' }],
+    },
+    vendors: { vendors: [{ id: 'v1', name: 'Gas' }], payments: [{ vendor: 'v1', day: '2026-12-01', from: '2026-11-01', to: '2026-11-30', material: 'Cylinders', qty: 3, unit: 'pcs', method: 'Cheque', paidBy: 'Ali', amount: 9000 }] },
+    stock: { ...book, rows: stockRows },
+    gas: { days: [{ date: '2026-12-01', usedKg: 12.5, burnMin: 90, seenMin: 600, firstOn: 1, lastOff: 2, events: [{ t: 1, kind: 'added', kg: 45 }] }, { date: '2026-12-02', usedKg: 0, burnMin: 0, seenMin: 0, events: [] }] },
+    reviews: { rows: [{ day: '2026-12-01', stars: 2, tags: ['Taste'], text: 'long '.repeat(150), name: '' }] },
+    attendance: { rows: [{ employee: person, workDate: '2026-12-01', status: 'Late', timeIn: '16:10', lateMinutes: 10, workingMinutes: 480 }, { employee: person, workDate: '2026-12-02', status: 'Absent' }] },
+    leave: { rows: [{ employee: person, leaveType: 'Sick', fromDate: '2026-12-01', toDate: '2026-12-02', days: 2, status: 'approved', reason: 'private' }] },
+    overtime: { rows: [{ employee: person, workDate: '2026-12-01', task: 'Cleaning', startedAt: new Date(1), endedAt: null, completeHours: 2 }] },
+  };
+  const made = {};
+  for (const [key, s] of Object.entries(SECTIONS)) {
+    assert.ok(!s.needs || ALL.includes(s.needs), `${key} asks for a permission that exists`);
+    made[key] = s.make(data[s.from]);
+    for (const table of made[key].tables) for (const row of table.rows) assert.strictEqual(row.length, table.cols.length, `${key}, ${table.name}`);
+    const doc = { ...made[key], name: s.name, from: f.from, to: f.to, openDay: '', madeAt: 0 };
+    assert.strictEqual((await sectionPdf(doc)).subarray(0, 5).toString(), '%PDF-');
+    assert.strictEqual((await sectionXlsx(doc)).subarray(0, 2).toString(), 'PK');
+  }
+  const card = (key, name) => made[key].cards.find((c) => c[0] === name)[1];
+  assert.strictEqual(card('sales', 'Total with tax'), t.total);
+  assert.strictEqual(card('credit', 'Still to settle'), 500);
+  assert.strictEqual(card('credit', 'Cut from salary'), 500);
+  assert.strictEqual(card('advance', 'Together'), 1200);
+  assert.strictEqual(card('days', 'Short, in all'), 100);
+  assert.strictEqual(made.days.tables[2].rows.length, 1, 'advances stay out of the cash list');
+  assert.strictEqual(card('gas', 'Days read'), 1);
+  assert.ok(!JSON.stringify(made.leave).includes('private'));
+  const byDay = made.tax.tables[1].rows;
+  assert.strictEqual(byDay.reduce((n, r) => n + r[r.length - 1], 0), t.tax);
+
   console.log('report: all checks passed');
 };
 

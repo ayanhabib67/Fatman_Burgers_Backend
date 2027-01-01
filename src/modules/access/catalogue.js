@@ -100,6 +100,11 @@ const DEPARTMENTS = [
         a('pin', 'Change the Credit PIN'),
       ], 'Credit'),
       page('advance', 'Advances', 'Advances and Sheraz, month by month', [a('remove', 'Remove a wrong entry')]),
+      page('vendors', 'Expenses & vendors', 'All the money going out: counter, admin and vendors', [
+        a('edit', 'Add and edit vendors, set their rates'),
+        a('pay', 'Enter vendor payments'),
+        a('change', 'Correct and remove payments, price deliveries'),
+      ], 'Expenses'),
       page('days', 'Close day', 'Day closes and waiter sign-off', [
         a('close', 'Close the day'),
         a('cash', 'Cash in and cash out'),
@@ -119,7 +124,7 @@ const DEPARTMENTS = [
       ]),
       page('gas', 'Gas', 'Gas cylinders and usage'),
       page('reviews', 'Reviews', 'What customers said'),
-      page('reports', 'Sales report', 'Download sales, tax, discounts and every expense, staff pay included, as PDF or Excel', [], 'Reports'),
+      page('reports', 'Sales report', 'Download sales, tax, discounts and every expense, staff pay included, as PDF or Excel, and a report of each other page they can open', [], 'Reports'),
       page('settings', 'Settings', 'Waiters, printer, PINs and backup', [
         a('waiters', 'Waiters and tablet PINs'),
         a('pins', 'Change the Counter PIN'),
@@ -176,12 +181,14 @@ const VALID = new Set(ALL);
 /* The report shows everything at once, what staff were paid too: no role brings it, the super admin gives it by hand. */
 const BY_HAND = new Set(['pos.reports']);
 const under = (...departments) => ALL.filter((k) => departments.includes(k.split('.')[0]) && !BY_HAND.has(k));
+/* paying vendors is the partners' (1 Jan 2027): a manager gets it only by hand */
+const noVendors = (perms) => perms.filter((k) => !k.startsWith('pos.vendors'));
 
 /* One-tap starting points. The person can be changed afterwards, switch by switch. */
 const ROLES = [
   { key: 'Counter', hint: 'Everything on the counter', perms: under('counter') },
   { key: 'Waiter', hint: 'Orders on a tablet', perms: under('waiter') },
-  { key: 'Manager', hint: 'Counter and POS Admin', perms: under('counter', 'pos') },
+  { key: 'Manager', hint: 'Counter and POS Admin', perms: noVendors(under('counter', 'pos')) },
   { key: 'HR', hint: 'Everything in HR', perms: under('hr') },
   { key: 'Partner', hint: 'Counter, POS Admin and HR', perms: under('counter', 'pos', 'hr') },
 ];

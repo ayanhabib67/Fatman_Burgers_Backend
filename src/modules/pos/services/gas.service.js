@@ -360,4 +360,17 @@ const report = async (p = {}) => {
   };
 };
 
-module.exports = { push, live, report, _test: { analyse, summariseDay, dayStart, ymdOf, addDays } };
+/** Each day's use between two days, for the Gas report (report.service). */
+const daily = async (outlet, from, to) => {
+  const now = Date.now();
+  const rows = await GasMinute.find({ outlet, t: { $gte: new Date(dayStart(from) - 60 * MIN), $lt: new Date(dayStart(addDays(to, 1))) } })
+    .sort({ t: 1 })
+    .select('t w -_id')
+    .lean();
+  const a = analyse(rows);
+  const days = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(summariseDay(a, d, now));
+  return days;
+};
+
+module.exports = { push, live, report, daily, _test: { analyse, summariseDay, dayStart, ymdOf, addDays } };

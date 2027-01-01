@@ -1,16 +1,24 @@
 const express = require('express');
 const ctrl = require('./hr.controller');
 const { requireHrAuth, requirePerm, everyoneWith, requireSuper } = require('./middleware/hrAuth');
+const { watchHr } = require('../activity/record');
+const activity = require('../activity/activity.service');
+const asyncHandler = require('../../shared/utils/asyncHandler');
+const ApiResponse = require('../../shared/utils/ApiResponse');
 
 const router = express.Router();
 
 router.post('/auth/login', ctrl.login);
 
 router.use(requireHrAuth);
+router.use(watchHr); // every change made from here on is written down (activity/record.js)
 
 /* Department permissions: who may sign in, and what each person may do (22 Dec 2026).
    The keys below are the ones in access/catalogue.js. */
 router.use('/access', require('../access/access.routes'));
+
+// Who changed what, in the tills and in HR (1 Jan 2027)
+router.get('/activity', requireSuper, asyncHandler(async (req, res) => ApiResponse.success(res, await activity.list(req.query))));
 
 router.get('/auth/me', ctrl.me);
 router.get('/settings', ctrl.getSettings);

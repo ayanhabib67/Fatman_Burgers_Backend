@@ -11,6 +11,9 @@ const gasService = require('./services/gas.service');
 const reviewService = require('./services/review.service');
 const dispatchService = require('../delivery/services/dispatch.service');
 const reportService = require('./services/report.service');
+const { watchTill, tillDid } = require('../activity/record');
+const vendorService = require('./services/vendor.service');
+const spendingService = require('./services/spending.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -53,6 +56,7 @@ const tillMenu = async (p) => {
 const seedMenu = asyncHandler(async (req, res) => {
   const p = payload(req);
   if ((await deviceFor(p))?.role !== 'owner') return refuse(res, 401, 'auth', 'Sign in as the owner first');
+  await watchTill(res, 'menu_seed', p, () => deviceFor(p));
   const data = await menuService.seedOutlet(p.outlet || req.query.outlet || 'fatman', {
     force: Boolean(p.force || req.query.force === 'true'),
   });
@@ -63,6 +67,7 @@ const upsertMenuItem = asyncHandler(async (req, res) => {
   const p = payload(req);
   const device = await deviceFor(p);
   if (device?.role !== 'owner' || !device.can('pos.deals.edit')) return refuse(res, 401, 'auth', 'Sign in as the owner first');
+  await watchTill(res, 'menu_upsert', p, () => device);
   const item = await menuService.upsertItem(p.outlet || req.query.outlet || 'fatman', p);
   return rpcOk(res, { ok: true, item });
 });
@@ -120,6 +125,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
   /* website orders and riders: checks its own rights */
   if (fn.startsWith('pos_dlv_')) return rpcOk(res, await dispatchService.rpc(fn.slice(8), p || {}));
 
+  await watchTill(res, fn, p || {}, () => deviceFor(p));
+
   switch (fn) {
     case 'pos_ping':
       return rpcOk(res, await authService.ping());
@@ -173,6 +180,26 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await reviewService.send(p || {}, callerIp(req)));
     case 'pos_reviews':
       return rpcOk(res, await reviewService.list(p || {}));
+    case 'pos_vendors': // vendors and their payments: each call checks its own right
+      return rpcOk(res, await vendorService.list(p || {}));
+    case 'pos_spending': // all the money going out, for the same page
+      return rpcOk(res, await spendingService.list(p || {}));
+    case 'pos_vendor_history':
+      return rpcOk(res, await vendorService.history(p || {}));
+    case 'pos_vendor_due':
+      return rpcOk(res, await vendorService.due(p || {}));
+    case 'pos_vendor_save':
+      return rpcOk(res, await vendorService.saveVendor(p || {}));
+    case 'pos_vendor_remove':
+      return rpcOk(res, await vendorService.removeVendor(p || {}));
+    case 'pos_vendor_rate':
+      return rpcOk(res, await vendorService.saveRate(p || {}));
+    case 'pos_vendor_price':
+      return rpcOk(res, await vendorService.priceDelivery(p || {}));
+    case 'pos_vendor_pay':
+      return rpcOk(res, await vendorService.savePayment(p || {}));
+    case 'pos_vendor_pay_remove':
+      return rpcOk(res, await vendorService.removePayment(p || {}));
     case 'pos_set_pin':
       return rpcOk(res, await authService.setPinFromOwner(p || {}));
     case 'pos_menu':
@@ -212,6 +239,8 @@ const deleteImage = asyncHandler(async (req, res) => {
 const salesReport = asyncHandler(async (req, res) => {
   const out = await reportService.salesReport(payload(req) || {});
   if (!out.ok) return rpcOk(res, out);
+  const p = payload(req);
+  await tillDid(await deviceFor(p), { area: 'money', text: `Downloaded ${out.what}, ${p.from} to ${p.to} (${p.format === 'pdf' ? 'PDF' : 'Excel'})` });
   res.set({
     'Content-Type': out.type,
     'Content-Disposition': `attachment; filename="${out.name}"`,

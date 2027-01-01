@@ -45,6 +45,8 @@ const sheet = (name, title, note, cols, rows, { sums = [], sticky = 1, landscape
   };
 };
 
+const book = (sheets) => writeExcelFile(sheets, { fontFamily: 'Arial', fontSize: 10 }).toBuffer();
+
 const reportXlsx = async (f) => {
   const t = f.totals;
   const d = f.discounts;
@@ -92,7 +94,7 @@ const reportXlsx = async (f) => {
       [['Date', 18, D], ['Item', 46], ['Amount', 14, N], ['Paid from the till', 12], ['Logged by', 18]],
       f.expenses.map((e) => [e.day, e.name, e.amount, e.till ? 'Yes' : 'No', e.by]), { sums: [2] }),
   ];
-  return writeExcelFile(sheets, { fontFamily: 'Arial', fontSize: 10 }).toBuffer();
+  return book(sheets);
 };
 
-module.exports = { reportXlsx };
+module.exports = { reportXlsx, sheet, book, N, P, D };

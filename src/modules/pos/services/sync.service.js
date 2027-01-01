@@ -5,6 +5,7 @@ const { bumpSeq, getAuth, getEpoch } = require('./settings.service');
 const { findActiveDevice, livePerson, publicRights } = require('./auth.service');
 const WaiterPin = require('../models/WaiterPin');
 const { kitchenState, stationSeen } = require('./kitchen.service');
+const { creditItems, priceArrivals } = require('./vendor.service');
 const { withOutletLock } = require('../../../shared/utils/outletLock');
 
 const PULL_LIMIT = 400;
@@ -76,7 +77,11 @@ const sync = async (p = {}) => {
       outlet: device.outlet,
       staff: device.staffName,
       can: device.rights ? device.can : null,
+      account: device.account || '',
     });
+    /* weighed in without a price: a vendor's rate prices it, and this till reads that back below */
+    const waiting = (Array.isArray(p.changes?.expenses) ? p.changes.expenses : []).filter((e) => e?.np && e.s).map((e) => String(e.id));
+    if (waiting.length) await priceArrivals(device.outlet, waiting);
     /* the PINs were switched off: what this till still held is in, and its sign-in ends here */
     if (device.ended) return { ok: false, error: 'auth', why: 'pins_off' };
 
@@ -162,6 +167,7 @@ const sync = async (p = {}) => {
       skipped,
       rejected,
       kitchen: await kitchenState(device.outlet),
+      credit: device.role === 'waiter' ? undefined : await creditItems(device.outlet),
       account: device.rights ? publicRights(device.rights) : undefined,
       staff: device.role === 'waiter' ? { id: device.staffId, name: device.staffName } : undefined,
       now: Date.now(),

@@ -68,7 +68,7 @@ const tillCreditRefuses = (raw, current) => {
  * then every change is also checked against their permissions (access/posRules). `server` is the delivery module
  * writing a website order itself; what a till may do to one is in delivery/posBridge.
  */
-const applyChanges = async ({ changes, label, role, outlet, staff = '', can = null, server = false }) => {
+const applyChanges = async ({ changes, label, role, outlet, staff = '', can = null, account = '', server = false }) => {
   const web = require('../../delivery/services/posBridge.service'); // required here: it loads this file
   const mine = [];
   const back = [];
@@ -148,6 +148,7 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '', can = nu
         outlet,
         device: label,
         role,
+        account,
         kind,
         id,
         u,
