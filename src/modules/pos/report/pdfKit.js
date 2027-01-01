@@ -43,15 +43,17 @@ const pdfFile = (title, subject, draw) =>
       if (y + h > bottom) page();
     };
 
-    /* one line in a cell, shortened when it does not fit */
-    const cell = (value, x, w, align) => {
-      let s = latin(value);
-      if (doc.widthOfString(s) > w) {
-        while (s && doc.widthOfString(`${s}…`) > w) s = s.slice(0, -1);
-        s = `${s.trimEnd()}…`;
+    /* Nothing in a cell is cut: long words go on over more lines, and a figure too wide for its column is written smaller */
+    const wide = (s, w) => doc.widthOfString(s) > w;
+    const cell = (value, x, w, align, size) => {
+      const s = latin(value);
+      if (align !== 'right') {
+        doc.text(s, x, y + 4, wide(s, w) ? { width: w } : { lineBreak: false });
+        return;
       }
-      const left = align === 'right' ? x + w - doc.widthOfString(s) : x;
-      doc.text(s, left, y + 4, { lineBreak: false });
+      if (wide(s, w)) doc.fontSize((size * w) / doc.widthOfString(s) - 0.05);
+      doc.text(s, x + w - doc.widthOfString(s), y + 4, { lineBreak: false });
+      doc.fontSize(size);
     };
 
     const heading = (words, note = '', keep = 80) => {
@@ -65,9 +67,8 @@ const pdfFile = (title, subject, draw) =>
       y += 6;
     };
 
-    /* cols: [title, share of the width, 'right'?]; rows: arrays, or { band: [...] } for a sub-heading or subtotal;
-       `wrap` is the column whose long text goes on over more lines instead of being cut */
-    const table = (cols, rows, total, { size = 8.5, h = 16, wrap = -1 } = {}) => {
+    /* cols: [title, share of the width, 'right'?]; rows: arrays, or { band: [...] } for a sub-heading or subtotal */
+    const table = (cols, rows, total, { size = 8.5, h = 16 } = {}) => {
       const shares = cols.reduce((n, c) => n + c[1], 0);
       const at = [];
       let x = M;
@@ -76,12 +77,17 @@ const pdfFile = (title, subject, draw) =>
         at.push([x + 5, w - 10, c[2] || 'left']);
         x += w;
       }
-      const line = (cells, long = -1) =>
+      const line = (cells) =>
         cells.forEach((v, i) => {
-          if (v === '' || v == null) return;
-          if (i === long) doc.text(latin(v), at[i][0], y + 4, { width: at[i][1] });
-          else cell(v, ...at[i]);
+          if (v !== '' && v != null) cell(v, ...at[i], size);
         });
+      /* how high a row is, in the font that is set */
+      const tallOf = (cells) =>
+        cells.reduce((most, v, i) => {
+          const s = latin(v);
+          const [, w, align] = at[i];
+          return s && align !== 'right' && wide(s, w) ? Math.max(most, doc.heightOfString(s, { width: w }) + 7) : most;
+        }, h);
       const head = () => {
         doc.rect(M, y, width, h + 1).fill(NAVY);
         font(true, size, '#ffffff');
@@ -97,13 +103,12 @@ const pdfFile = (title, subject, draw) =>
       };
       rows.forEach((r) => {
         const band = r.band;
-        const grows = !band && wrap >= 0 && r[wrap];
-        if (grows) font(false, size);
-        const tall = grows ? Math.max(h, doc.heightOfString(latin(r[wrap]), { width: at[wrap][1] }) + 7) : h;
-        next(band ? h * 2 : tall); // a sub-heading is not left alone at the foot of a page
-        if (band) doc.rect(M, y, width, h).fill(BAND);
         font(Boolean(band), size);
-        line(band || r, wrap);
+        const tall = tallOf(band || r);
+        next(band ? tall + h : tall); // a sub-heading is not left alone at the foot of a page
+        if (band) doc.rect(M, y, width, tall).fill(BAND);
+        font(Boolean(band), size);
+        line(band || r);
         doc.moveTo(M, y + tall).lineTo(M + width, y + tall).lineWidth(0.4).strokeColor(LINE).stroke();
         y += tall;
       });

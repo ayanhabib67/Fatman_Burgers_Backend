@@ -3,7 +3,7 @@ const { count, orderNo, ratesText } = require('./words');
 /*
  * One report for each thing (1 Jan 2027). Every section turns its records into the same plain shape, and sectionFile.js
  * makes the PDF or the Excel file of it:
- *   { cards: [[name, value, unit]], tables: [{ name, title, note, cols: [[title, width, kind]], rows, wrap }] }
+ *   { cards: [[name, value, unit]], tables: [{ name, title, note, cols: [[title, width, kind]], rows }] }
  * Kinds: t text, d day, s day without its weekday, n whole amount, q quantity, p share (0 to 1); a '+' after it adds the column up.
  * `needs` is the page the same figures are on: whoever cannot open that page cannot download it either.
  * The ones without it hold only what the full sales report already shows.
@@ -171,7 +171,6 @@ const voids = ({ rows }) => {
         name: 'Voided orders', title: 'Every voided order', note: 'The date is the day it was voided.',
         cols: [['Date', 14, 'd'], ['Order', 9, 't'], ['Customer', 18, 't'], ['Items', 32, 't'], ['Reason', 18, 't'], ['Voided by', 13, 't'], ['Amount', 11, 'n+']],
         rows: list.map((o) => [o.day, orderNo(num(o.no)), text(o.customer) || 'Walk-in', itemsText(o), text(o.reason), text(o.voidedBy), num(o.total)]),
-        wrap: 3,
       },
     ],
   };
@@ -192,7 +191,6 @@ const accounts = ({ rows }) => {
         name: 'Unpaid orders', title: 'Every unpaid order',
         cols: [['Date', 14, 'd'], ['Order', 9, 't'], ['Name', 22, 't'], ['Items', 40, 't'], ['Amount', 12, 'n+']],
         rows: list.map((o) => [o.day, orderNo(num(o.no)), text(o.customer) || 'Walk-in', itemsText(o), num(o.total)]),
-        wrap: 3,
       },
     ],
   };
@@ -217,7 +215,6 @@ const credit = ({ rows }) => {
         name: 'Credit orders', title: 'Every order on credit',
         cols: [['Date', 14, 'd'], ['Order', 9, 't'], ['Name', 18, 't'], ['Items', 34, 't'], ['State', 15, 't'], ['Settled on', 14, 'd'], ['Amount', 11, 'n+']],
         rows: list.map((o) => [o.day, orderNo(num(o.no)), text(o.credit.name), itemsText(o), WORDS[state(o)], o.credit.paid?.iso || '', num(o.total)]),
-        wrap: 3,
       },
     ],
   };
@@ -296,7 +293,6 @@ const vendors = ({ vendors: names, payments: rows }) => {
         name: 'Every payment', title: 'Every payment',
         cols: [['Paid on', 11, 's'], ['Vendor', 21, 't'], ['From', 10, 's'], ['To', 10, 's'], ['Material', 24, 't'], ['Quantity', 16, 't'], ['Method', 12, 't'], ['Paid by', 14, 't'], ['Amount', 12, 'n+']],
         rows: rows.map((p) => [p.day, name(p), p.from, p.to, p.material, `${p.qty} ${p.unit || ''}`.trim(), METHOD[p.method] || p.method, p.paidBy, p.amount]),
-        wrap: 4,
       },
     ],
   };
@@ -387,7 +383,6 @@ const reviews = ({ rows }) => {
         name: 'Every review', title: 'Every review',
         cols: [['Date', 14, 'd'], ['Stars', 7, 'n'], ['Name', 17, 't'], ['About', 20, 't'], ['What they said', 48, 't']],
         rows: rows.map((r) => [r.day, r.stars, text(r.name) || '-', text((r.tags || []).join(', ')), text(r.text, 1000)]),
-        wrap: 4,
       },
     ],
   };
@@ -450,7 +445,6 @@ const overtime = ({ rows }) => ({
       name: 'Every overtime', title: 'Every overtime',
       cols: [['Date', 14, 'd'], ['Name', 22, 't'], ['Work', 30, 't'], ['Started', 12, 't'], ['Ended', 12, 't'], ['Full hours', 11, 'n+']],
       rows: rows.map((r) => [r.workDate, who(r.employee)[0], text(r.task, 300), clock(+r.startedAt), r.endedAt ? clock(+r.endedAt) : 'Running', num(r.completeHours)]),
-      wrap: 2,
     },
   ],
 });

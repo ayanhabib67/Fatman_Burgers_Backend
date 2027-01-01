@@ -41,7 +41,7 @@ const sectionPdf = (s) =>
         t.cols.map((c) => [c[0], c[1], ...('nqp'.includes(kindOf(c)) ? ['right'] : [])]),
         t.rows.map((r) => r.map((v, i) => say(v, kindOf(t.cols[i])))),
         t.cols.some(adds) ? t.cols.map((c, i) => (i ? (adds(c) ? say(total(t.rows, i), kindOf(c)) : '') : 'Total')) : null,
-        { size: t.cols.length > 7 ? 7.8 : 8.3, h: 15, wrap: t.wrap ?? -1 }
+        { size: t.cols.length > 7 ? 7.8 : 8.3, h: 15 }
       );
     }
   });
