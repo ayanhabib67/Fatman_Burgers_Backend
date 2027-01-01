@@ -11,6 +11,7 @@ const gasService = require('./services/gas.service');
 const reviewService = require('./services/review.service');
 const reportService = require('./services/report.service');
 const { watchTill, tillDid } = require('../activity/record');
+const vendorService = require('./services/vendor.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -174,6 +175,18 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await reviewService.send(p || {}, callerIp(req)));
     case 'pos_reviews':
       return rpcOk(res, await reviewService.list(p || {}));
+    case 'pos_vendors': // vendors and their payments: each call checks its own right
+      return rpcOk(res, await vendorService.list(p || {}));
+    case 'pos_vendor_history':
+      return rpcOk(res, await vendorService.history(p || {}));
+    case 'pos_vendor_save':
+      return rpcOk(res, await vendorService.saveVendor(p || {}));
+    case 'pos_vendor_remove':
+      return rpcOk(res, await vendorService.removeVendor(p || {}));
+    case 'pos_vendor_pay':
+      return rpcOk(res, await vendorService.savePayment(p || {}));
+    case 'pos_vendor_pay_remove':
+      return rpcOk(res, await vendorService.removePayment(p || {}));
     case 'pos_set_pin':
       return rpcOk(res, await authService.setPinFromOwner(p || {}));
     case 'pos_menu':
