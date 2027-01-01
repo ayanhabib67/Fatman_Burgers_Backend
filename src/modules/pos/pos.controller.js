@@ -12,6 +12,7 @@ const reviewService = require('./services/review.service');
 const reportService = require('./services/report.service');
 const { watchTill, tillDid } = require('../activity/record');
 const vendorService = require('./services/vendor.service');
+const spendingService = require('./services/spending.service');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -177,6 +178,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await reviewService.list(p || {}));
     case 'pos_vendors': // vendors and their payments: each call checks its own right
       return rpcOk(res, await vendorService.list(p || {}));
+    case 'pos_spending': // all the money going out, for the same page
+      return rpcOk(res, await spendingService.list(p || {}));
     case 'pos_vendor_history':
       return rpcOk(res, await vendorService.history(p || {}));
     case 'pos_vendor_due':

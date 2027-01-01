@@ -17,6 +17,8 @@ const Vendor = require('../models/Vendor');
 const VendorPayment = require('../models/VendorPayment');
 const Record = require('../models/Record');
 const Counter = require('../models/Counter');
+const Journal = require('../models/Journal');
+const { applyChanges } = require('../services/apply.service');
 const Activity = require('../../activity/Activity');
 const vendors = require('../services/vendor.service');
 const { ROLES } = require('../../access/catalogue');
@@ -33,7 +35,7 @@ const pay = (over) => ({
 
 (async () => {
   await mongoose.connect(uri);
-  await Promise.all([Vendor, VendorPayment, Record, Activity].map(async (m) => { await m.init(); await m.deleteMany({}); }));
+  await Promise.all([Vendor, VendorPayment, Record, Journal, Activity].map(async (m) => { await m.init(); await m.deleteMany({}); }));
 
   device = null;
   assert.strictEqual((await vendors.list({})).error, 'auth');
@@ -174,6 +176,36 @@ const pay = (over) => ({
   e = await at(21);
   assert.deepStrictEqual([e.amount, e.till, e.np], [14000, false, undefined]);
   assert.strictEqual((await owed()).owed, 145379);
+
+  /* all the money going out: each entry in one group, goods on account outside the total until they are paid */
+  const spending = require('../services/spending.service');
+  await Promise.all([Record.deleteMany({}), Journal.deleteMany({}), VendorPayment.deleteMany({})]);
+  const wrote = (role, kind, r) => applyChanges({ changes: { [kind]: [{ u: 5, iso: '2026-12-10', date: '', time: '', by: 'Nayab', ...r }] }, label: 'Chrome (Siraj)', account: role === 'owner' ? 'a1' : '', role, outlet: 'fatman' });
+  await wrote('barista', 'expenses', { id: 31, name: 'Pickles', amount: 500, till: true });
+  await wrote('owner', 'expenses', { id: 32, name: 'Rent', amount: 90000, by: undefined, till: false });
+  await wrote('barista', 'expenses', { id: 33, name: 'Beef mince, 10 kg', amount: 15000, till: false, s: 202, q: 10000 });
+  await wrote('owner', 'expenses', { id: 33, u: 6, name: 'Beef mince, 10 kg', amount: 16000, till: false, s: 202, q: 10000 });
+  await wrote('barista', 'expenses', { id: 34, name: 'Mince from the shop', amount: 2000, till: true, s: 202, q: 1000 });
+  await wrote('barista', 'expenses', { id: 35, name: 'Mistake', amount: 7, till: true, deleted: true });
+  await wrote('barista', 'expenses', { id: 36, name: 'Another month', amount: 9, till: true, iso: '2026-11-10' });
+  await wrote('barista', 'moves', { id: 37, amount: -3000, reason: 'Advance: Ali', adv: 'Ali' });
+  await wrote('barista', 'moves', { id: 38, amount: -8000, reason: 'To the bank' });
+  await vendors.savePayment(pay({ id: 'pay-beef-9', vendor: 'vendor-beef', amount: 10000, day: '2026-12-12', from: '2026-12-10', to: '2026-12-12' }));
+  const dates = { from: '2026-12-01', to: '2026-12-31' };
+  let m = await spending.list(dates);
+  const t = (x) => Object.fromEntries(Object.entries(x.totals).map(([k, v]) => [k, v.amount]));
+  assert.deepStrictEqual(t(m), { counter: 2500, admin: 90000, vendor: 10000, account: 16000, out: 102500 });
+  assert.strictEqual(m.rows.find((r) => r.id === 'e33').side, 'counter', 'priced by the admin, still entered at the counter');
+  assert.strictEqual(m.rows[0].name, 'Beef');
+  assert.strictEqual(m.rows.find((r) => r.id === 'e32').by, 'Siraj', 'who was signed in');
+  assert.strictEqual(m.advances, false);
+  as('Farooq', [...ALL, 'pos.advance']);
+  m = await spending.list(dates);
+  assert.deepStrictEqual([m.totals.counter.amount, m.totals.out.amount, m.rows.length], [5500, 105500, 6]);
+  for (const [d, error] of [[{ from: '2026-12-31', to: '2026-12-01' }, 'bad_dates'], [{ from: '2026-01-01', to: '2026-12-31' }, 'too_long'], [{}, 'bad_dates']]) assert.strictEqual((await spending.list(d)).error, error);
+  as('Manager', ['pos.today']);
+  assert.strictEqual((await spending.list(dates)).error, 'not_allowed');
+
   as('Clerk', ['pos.vendors', 'pos.vendors.pay']);
   for (const call of [vendors.saveRate, vendors.priceDelivery]) assert.strictEqual((await call({})).error, 'not_allowed');
 

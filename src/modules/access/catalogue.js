@@ -88,11 +88,11 @@ const DEPARTMENTS = [
         a('pin', 'Change the Credit PIN'),
       ], 'Credit'),
       page('advance', 'Advances', 'Advances and Sheraz, month by month', [a('remove', 'Remove a wrong entry')]),
-      page('vendors', 'Vendors', 'Vendors, what each was paid and for which days', [
+      page('vendors', 'Expenses & vendors', 'All the money going out: counter, admin and vendors', [
         a('edit', 'Add and edit vendors, set their rates'),
-        a('pay', 'Enter payments'),
+        a('pay', 'Enter vendor payments'),
         a('change', 'Correct and remove payments, price deliveries'),
-      ]),
+      ], 'Expenses'),
       page('days', 'Close day', 'Day closes and waiter sign-off', [
         a('close', 'Close the day'),
         a('cash', 'Cash in and cash out'),
