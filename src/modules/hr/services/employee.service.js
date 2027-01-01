@@ -533,6 +533,7 @@ const exportCsv = async (actor, query = {}) => {
 };
 
 module.exports = {
+  splitName,
   listEmployees,
   getEmployee,
   createEmployee,
