@@ -199,12 +199,24 @@ const pay = (over) => ({
   assert.strictEqual(m.rows[0].name, 'Beef');
   assert.strictEqual(m.rows.find((r) => r.id === 'e32').by, 'Siraj', 'who was signed in');
   assert.strictEqual(m.advances, false);
+  /* one entry opened: who, when, and what changed since */
+  let one = (await spending.entry({ id: 'e33' })).entry;
+  assert.deepStrictEqual([one.by, one.side, one.s, one.q, one.changes.length], ['Nayab', 'counter', 202, 10000, 1]);
+  assert.ok(one.at > 1e12, 'the time it reached the server when the id is not a time');
+  assert.deepStrictEqual([one.changes[0].by, one.changes[0].details[0]], ['Siraj', { k: 'Amount', from: 'PKR 15,000', to: 'PKR 16,000' }]);
+  await vendors.savePayment(pay({ id: 'pay-beef-9', edit: true, vendor: 'vendor-beef', amount: 10000, day: '2026-12-12', from: '2026-12-10', to: '2026-12-12', note: 'Receipt 7' }));
+  one = (await spending.entry({ id: 'vpay-beef-9' })).entry;
+  assert.deepStrictEqual([one.material, one.note, one.changes.length, one.changes[0].details], ['Gas cylinders', 'Receipt 7', 1, [{ k: 'Note', from: 'Cheque 123', to: 'Receipt 7' }]]);
+  for (const [id, error] of [['m37', 'not_allowed'], ['e35', 'no_entry'], ['e99', 'no_entry'], ['x1', 'bad_request']]) assert.strictEqual((await spending.entry({ id })).error, error, id);
   as('Farooq', [...ALL, 'pos.advance']);
+  assert.ok((await spending.entry({ id: 'm37' })).ok);
+  assert.strictEqual((await spending.entry({ id: 'm38' })).error, 'no_entry', 'other cash moves are not on this page');
   m = await spending.list(dates);
   assert.deepStrictEqual([m.totals.counter.amount, m.totals.out.amount, m.rows.length], [5500, 105500, 6]);
   for (const [d, error] of [[{ from: '2026-12-31', to: '2026-12-01' }, 'bad_dates'], [{ from: '2026-01-01', to: '2026-12-31' }, 'too_long'], [{}, 'bad_dates']]) assert.strictEqual((await spending.list(d)).error, error);
   as('Manager', ['pos.today']);
   assert.strictEqual((await spending.list(dates)).error, 'not_allowed');
+  assert.strictEqual((await spending.entry({ id: 'e31' })).error, 'not_allowed');
 
   as('Clerk', ['pos.vendors', 'pos.vendors.pay']);
   for (const call of [vendors.saveRate, vendors.priceDelivery]) assert.strictEqual((await call({})).error, 'not_allowed');
