@@ -40,6 +40,7 @@ const sales = (f) => ({
   tables: [
     {
       name: 'Daily sales', title: 'Day by day',
+      note: f.totals.fees ? `Sales before tax include Rs ${Math.round(f.totals.fees).toLocaleString('en-US')} of delivery charges.` : '',
       cols: [['Date', 15, 'd'], ['Orders', 9, 'n+'], ['Menu price', 13, 'n+'], ['Discounts', 12, 'n+'], ['Sales before tax', 16, 'n+'], ['Tax', 11, 'n+'], ['Total with tax', 15, 'n+']],
       rows: f.daily.map((d) => [d.day, d.orders, d.menu, d.discount, d.net, d.tax, d.total]),
     },

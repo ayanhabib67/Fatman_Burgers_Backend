@@ -39,6 +39,11 @@ const DEPARTMENTS = [
         a('outs', 'Mark items out of stock'),
         a('printer', 'Kitchen printer and bell'),
       ]),
+      page('delivery', 'Delivery', 'Orders from the website, and the riders who take them', [
+        a('accept', 'Accept, reject and cancel website orders'),
+        a('dispatch', 'Give orders to riders', 'And settle deliveries that go wrong'),
+        a('cash', 'Receive cash from riders', 'It goes into the drawer'),
+      ]),
       page('kitchen', 'Kitchen', 'Orders waiting at the pass', [a('served', 'Mark as served')]),
       page('stock', 'Stock & Expenses', 'What came in, what is left and what was spent', [
         a('weigh', 'Weigh stock in'),
@@ -77,6 +82,13 @@ const DEPARTMENTS = [
         a('expensedel', 'Delete expenses'),
       ], 'Today'),
       page('pass', 'At the pass', 'Orders waiting in the kitchen', [], 'Pass'),
+      page('delivery', 'Delivery', 'Website orders, riders and the delivery area', [
+        a('accept', 'Accept, reject and cancel website orders'),
+        a('dispatch', 'Give orders to riders', 'And settle deliveries that go wrong'),
+        a('cash', 'Receive cash from riders', 'It goes into the drawer'),
+        a('riders', 'Add riders and change their PINs'),
+        a('setup', 'Area, fees, hours and the website menu'),
+      ]),
       page('accounts', 'Accounts', 'Who owes FatMan', [
         a('receive', 'Receive payments'),
         a('edit', 'Add and remove accounts'),

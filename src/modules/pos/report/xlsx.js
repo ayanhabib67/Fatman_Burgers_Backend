@@ -55,6 +55,7 @@ const reportXlsx = async (f) => {
     ['Orders', t.orders, ''],
     ['Menu price of everything sold', t.menu, ''],
     ['Less discounts', t.discount, `${count(d.list.length, 'order')} had a discount`],
+    ...(t.fees ? [['Delivery charges', t.fees, 'Website deliveries']] : []),
     ['Sales before tax', t.net, ''],
     ['Tax', t.tax, 'On the menu price, before the discount'],
     ['Total sales with tax', t.total, ''],

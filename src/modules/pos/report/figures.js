@@ -211,6 +211,7 @@ const buildFigures = ({ from, to, orders, expenses, openDay = '' }) => {
     remakes: orders.filter((o) => o.remake).length,
     changes: orders.filter((o) => o.adj).length,
     ...money(orders),
+    fees: r2(sum(orders, (o) => o.fee)), // what website customers paid for delivery: in net and total, not in menu
     expenses: r2(sum(lines, (e) => e.amount)),
   };
   return {

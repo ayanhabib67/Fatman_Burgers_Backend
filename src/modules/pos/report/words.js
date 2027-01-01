@@ -28,6 +28,7 @@ const notesOf = (f) => {
     'Amounts are in Rs. A business day runs from 4 AM to 4 AM.',
     f.openDay ? `${dayText(f.openDay)} is still open, so its figures will grow.` : '',
     'Expenses are shown separately and are not taken off sales.',
+    t.fees ? `Sales before tax include Rs ${Math.round(t.fees).toLocaleString('en-US')} of delivery charges, which are not part of any item.` : '',
     f.voided ? `${count(f.voided, 'voided order')} left out.` : '',
     t.changes || t.remakes
       ? `${[t.changes && count(t.changes, 'change') + ' to paid orders', t.remakes && count(t.remakes, 'remake')].filter(Boolean).join(' and ')} not counted as orders; the money is in the totals.`

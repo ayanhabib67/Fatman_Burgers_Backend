@@ -8,6 +8,8 @@
     "dev": "nodemon src/server.js",
     "set-pins": "node src/scripts/set-pins.js",
     "seed-hr": "node src/scripts/seed-hr.js",
+    "seed-delivery-dev": "node src/scripts/seed-delivery-dev.js",
+    "test:delivery": "node src/modules/delivery/tests/delivery.test.js",
     "seed-menu": "node src/scripts/seed-menu.js",
     "seed-pos-user": "node src/scripts/seed-pos-user.js",
     "add-meat-vendor": "node src/scripts/add-meat-vendor.js",

@@ -124,6 +124,7 @@ const reportPdf = (f) =>
     two('Sales', [
       ['Menu price of everything sold', n0(t.menu)],
       ['Less discounts', n0(t.discount)],
+      ...(t.fees ? [['Delivery charges', n0(t.fees)]] : []),
       { band: ['Sales before tax', n0(t.net)] },
       ['Tax', n0(t.tax)],
     ], ['Total sales with tax', n0(t.total)]);

@@ -84,8 +84,14 @@ const run = async () => {
   assert.ok(ROLES.every((r) => !r.perms.includes('pos.reports')));
   assert.deepStrictEqual(cleanPerms(['pos.reports']), ['pos.reports']);
 
+  /* a website delivery: the fee is money taken, without tax and without an item */
+  const web = { id: 9, no: 9, day: '2026-12-04', payment: 'Cash', customer: 'Sara', svc: 'Delivery', items: [og], discount: 0, tax: { rate: 15, sale: 2000, tax: 300 }, fee: 150, total: 2450 };
+  const w = buildFigures({ from: '2026-12-04', to: '2026-12-04', orders: [web], expenses: [] });
+  assert.deepStrictEqual([w.totals.menu, w.totals.fees, w.totals.net, w.totals.tax, w.totals.total], [2000, 150, 2150, 300, 2450]);
+  assert.strictEqual(t.fees, 0);
+
   const empty = buildFigures({ from: '2026-12-01', to: '2026-12-01', orders: [], expenses: [] });
-  for (const figures of [f, empty]) {
+  for (const figures of [f, w, empty]) {
     Object.assign(figures, { voided: 1, madeAt: Date.UTC(2026, 11, 4, 15) });
     const pdf = await reportPdf(figures);
     assert.strictEqual(pdf.subarray(0, 5).toString(), '%PDF-');
