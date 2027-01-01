@@ -16,6 +16,7 @@ auth.findActiveDevice = async () => device;
 const Vendor = require('../models/Vendor');
 const VendorPayment = require('../models/VendorPayment');
 const Record = require('../models/Record');
+const Counter = require('../models/Counter');
 const Activity = require('../../activity/Activity');
 const vendors = require('../services/vendor.service');
 const { ROLES } = require('../../access/catalogue');
@@ -143,6 +144,39 @@ const pay = (over) => ({
   assert.deepStrictEqual((await vendors.due({})).due, []);
   assert.ok((await vendors.saveVendor({ id: 'vendor-beef', name: 'Beef' })).ok);
   assert.strictEqual((await owed()).owed, 100000, 'an older page does not switch credit off');
+
+  /* the counter only weighs it in: the rate prices it, on the same expense, and older amounts stay */
+  const at = async (id) => (await Record.findOne({ kind: 'expenses', id: String(id) }).lean()).data;
+  await Counter.updateOne({ key: 'journal_rev' }, { $set: { value: 1000 } }, { upsert: true });
+  const weighed = (id, over) => came(id, { amount: 0, np: true, u: 1, date: '', time: '', by: 'Nayab', ...over });
+  await weighed(20);
+  await weighed(21, { till: true }); // from the drawer: the rate leaves it alone
+  await vendors.priceArrivals('fatman', ['20']);
+  assert.strictEqual((await at(20)).np, true, 'no rate, no price');
+  const rate = { vendor: 'vendor-beef', s: 202, rate: 1500, per: 1000, unit: 'kg' };
+  for (const [over, error] of [[{ rate: 0 }, 'bad_rate'], [{ per: 7 }, 'bad_request'], [{ s: 209 }, 'not_theirs'], [{ vendor: 'nobody-here' }, 'no_vendor']]) assert.strictEqual((await vendors.saveRate({ ...rate, ...over })).error, error);
+  assert.deepStrictEqual(await vendors.saveRate(rate), { ok: true, priced: 1 });
+  let e = await at(20);
+  assert.deepStrictEqual([e.amount, e.np, e.items, e.till, e.by], [15000, undefined, [{ n: 'Beef mince', a: 15000 }], false, 'Nayab']);
+  assert.strictEqual((await at(21)).np, true);
+  assert.strictEqual((await owed()).owed, 115000);
+  await vendors.saveRate({ ...rate, rate: 1600 });
+  assert.strictEqual((await at(20)).amount, 15000, 'a new rate is for later deliveries');
+  await weighed(22, { q: 10237 });
+  assert.strictEqual(await vendors.priceArrivals('fatman', ['22']), 1);
+  assert.strictEqual(await vendors.priceArrivals('fatman', ['22']), 0, 'once');
+  assert.strictEqual((await at(22)).amount, 16379);
+  /* one delivery by hand, and a wrong drawer tick put right */
+  const cost = { vendor: 'vendor-beef', id: '21', amount: 14000, till: false };
+  assert.strictEqual((await vendors.priceDelivery({ ...cost, amount: 0 })).error, 'bad_cost');
+  assert.strictEqual((await vendors.priceDelivery({ ...cost, id: '5' })).error, 'no_delivery', 'not their goods');
+  assert.ok((await vendors.priceDelivery(cost)).ok);
+  e = await at(21);
+  assert.deepStrictEqual([e.amount, e.till, e.np], [14000, false, undefined]);
+  assert.strictEqual((await owed()).owed, 145379);
+  as('Clerk', ['pos.vendors', 'pos.vendors.pay']);
+  for (const call of [vendors.saveRate, vendors.priceDelivery]) assert.strictEqual((await call({})).error, 'not_allowed');
+
   as('Manager', ['pos.today']);
   assert.strictEqual((await vendors.due({})).error, 'not_allowed');
 

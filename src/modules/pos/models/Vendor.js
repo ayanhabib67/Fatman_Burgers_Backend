@@ -15,6 +15,8 @@ const vendorSchema = new mongoose.Schema(
     opening: { type: Number, default: 0 }, // already owed when `since` began
     since: { type: String, default: '' }, // deliveries and payments count from this day
     items: { type: [Number], default: [] }, // the stock items this vendor brings
+    /* what the goods cost (1 Jan 2027): `rate` PKR for every `per` of the item's own unit, said as `unit` (1,500 per kg: per 1000 g) */
+    rates: { type: [{ _id: false, s: Number, rate: Number, per: Number, unit: String }], default: [] },
     gone: { type: Boolean, default: false },
     addedBy: { type: String, default: '' },
   },

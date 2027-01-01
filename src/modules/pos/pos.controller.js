@@ -185,6 +185,10 @@ const rpcDispatch = asyncHandler(async (req, res) => {
       return rpcOk(res, await vendorService.saveVendor(p || {}));
     case 'pos_vendor_remove':
       return rpcOk(res, await vendorService.removeVendor(p || {}));
+    case 'pos_vendor_rate':
+      return rpcOk(res, await vendorService.saveRate(p || {}));
+    case 'pos_vendor_price':
+      return rpcOk(res, await vendorService.priceDelivery(p || {}));
     case 'pos_vendor_pay':
       return rpcOk(res, await vendorService.savePayment(p || {}));
     case 'pos_vendor_pay_remove':

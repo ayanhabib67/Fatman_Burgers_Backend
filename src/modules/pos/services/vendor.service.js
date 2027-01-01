@@ -2,6 +2,8 @@ const Vendor = require('../models/Vendor');
 const VendorPayment = require('../models/VendorPayment');
 const Record = require('../models/Record');
 const { findActiveDevice } = require('./auth.service');
+const { applyChanges } = require('./apply.service');
+const { withOutletLock } = require('../../../shared/utils/outletLock');
 const { tillDid } = require('../../activity/record');
 const { diff, pkr } = require('../../activity/tillWords');
 
@@ -15,6 +17,9 @@ const { diff, pkr } = require('../../activity/tillWords');
  * owed on the first day, plus the stock that came in since (the till's own entries, so nobody types it twice),
  * less the payments. Stock paid with cash from the drawer was paid on the spot, so it is not owed. A delivery
  * removed or priced later is right at once, because there is no second copy.
+ *
+ * The counter only weighs the goods in. The vendor's rate prices them as they arrive, by writing the cost on that
+ * same expense, so it is in the books once. A new rate never touches a delivery that already has its price.
  */
 const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const isDay = (d) => DAY_RE.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
@@ -66,7 +71,7 @@ const owner = async (p, ...keys) => {
 
 const vendorOut = (v) => ({
   id: v.id, name: v.name, phone: v.phone, supplies: v.supplies, addedBy: v.addedBy, addedAt: +v.createdAt,
-  limit: v.limit || 0, warnAt: v.warnAt || 0, opening: v.opening || 0, since: v.since || '', items: v.items || [], fixed: BUILT_IN.has(v.id),
+  limit: v.limit || 0, warnAt: v.warnAt || 0, opening: v.opening || 0, since: v.since || '', items: v.items || [], rates: v.rates || [], fixed: BUILT_IN.has(v.id),
 });
 
 /* ---------- buying on credit ---------- */
@@ -81,7 +86,7 @@ const deliveriesOf = async (outlet, v) => {
   const rows = await Record.find({ outlet, kind: 'expenses', day: { $gte: v.since }, 'data.s': { $in: v.items }, 'data.deleted': { $ne: true } }).select('day data').lean();
   return rows
     .map(({ day, data: e }) => ({
-      id: String(e.id), day, name: text(e.name, 80), amount: r2(Number(e.amount) || 0), by: text(e.by, 30), time: text(e.time, 30),
+      id: String(e.id), s: Number(e.s), q: Number(e.q) || 0, day, name: text(e.name, 80), amount: r2(Number(e.amount) || 0), by: text(e.by, 30), time: text(e.time, 30),
       owed: e.till === false, noPrice: !(Number(e.amount) > 0),
     }))
     .sort((a, b) => b.day.localeCompare(a.day) || Number(b.id) - Number(a.id));
@@ -113,6 +118,76 @@ const due = async (p = {}) => {
 
 /** The stock items that come on credit, for the tills: their form then starts without "paid from the till". */
 const creditItems = async (outlet) => (await Vendor.find({ outlet, gone: false, limit: { $gt: 0 } }).select('items').lean()).flatMap((v) => v.items || []);
+
+/* ---------- what the goods cost ---------- */
+/** The same expense with its cost on it, as the till writes it. */
+const withCost = (e, amount, u) => {
+  const { np, ...rest } = e;
+  return { ...rest, amount, items: [{ n: text(String(e.name).split(',')[0], 40), a: amount }], u };
+};
+const writeExpenses = (outlet, expenses, account = '') =>
+  applyChanges({ changes: { expenses }, label: account ? 'Vendors' : 'Vendor rate', role: 'owner', outlet, account });
+
+/** Prices what is waiting for its price at the vendors' rates; `ids` keeps it to those deliveries. Call it inside the outlet's lock. */
+const priceArrivals = async (outlet, ids) => {
+  const vendors = await Vendor.find({ outlet, gone: false, limit: { $gt: 0 }, 'rates.0': { $exists: true } }).lean();
+  const out = [];
+  for (const v of vendors) {
+    const rates = new Map(v.rates.filter((r) => v.items.includes(r.s)).map((r) => [r.s, r]));
+    const rows = await Record.find({
+      outlet, kind: 'expenses', day: { $gte: v.since }, 'data.s': { $in: [...rates.keys()] }, 'data.np': true, 'data.till': false, 'data.deleted': { $ne: true },
+      ...(ids ? { id: { $in: ids } } : {}),
+    }).select('data').lean();
+    for (const { data: e } of rows) {
+      const r = rates.get(Number(e.s));
+      const amount = Math.round((Number(e.q) * r.rate) / r.per);
+      if (amount > 0 && !(Number(e.amount) > 0)) out.push(withCost(e, amount, Number(e.u || 0) + 1));
+    }
+  }
+  for (let i = 0; i < out.length; i += 500) await writeExpenses(outlet, out.slice(i, i + 500));
+  return out.length;
+};
+
+/** The rate of one of a vendor's goods: for what arrives from now on, and for what is still waiting for a price. */
+const saveRate = async (p = {}) => {
+  const { device, error } = await owner(p, 'pos.vendors.edit');
+  if (error) return { ok: false, error };
+  const { outlet } = device;
+  const r = { s: Number(p.s), rate: r2(Number(p.rate)), per: Number(p.per), unit: text(p.unit, 12) };
+  if (!(r.rate > 0 && r.rate <= 1e7)) return { ok: false, error: 'bad_rate' };
+  if (![1, 1000].includes(r.per) || !r.unit) return { ok: false, error: 'bad_request' };
+  return withOutletLock(outlet, async () => {
+    const v = await Vendor.findOne({ outlet, id: String(p.vendor || ''), gone: false }).lean();
+    if (!v) return { ok: false, error: 'no_vendor' };
+    if (!v.limit || !v.items.includes(r.s)) return { ok: false, error: 'not_theirs' };
+    const was = (v.rates || []).find((x) => x.s === r.s);
+    await Vendor.updateOne({ _id: v._id }, { $set: { rates: [...(v.rates || []).filter((x) => x.s !== r.s), r] } });
+    const priced = await priceArrivals(outlet);
+    const say = (x) => `${pkr(x.rate)} per ${x.unit}`;
+    const name = (await itemNames(outlet, [r.s]))[0];
+    if (!was || say(was) !== say(r)) await log(device, `Set the rate of ${name || 'goods'} from ${v.name}, ${say(r)}`, diff(was, r, [['Rate', (x) => say(x)]]));
+    return { ok: true, priced };
+  });
+};
+
+/** One delivery priced or corrected by hand, and whether the drawer paid for it. The journal keeps who did it. */
+const priceDelivery = async (p = {}) => {
+  const { device, account, error } = await owner(p, 'pos.vendors.change');
+  if (error) return { ok: false, error };
+  const { outlet } = device;
+  const amount = Math.round(Number(p.amount));
+  if (!(amount > 0 && amount <= MAX_AMOUNT)) return { ok: false, error: 'bad_cost' };
+  return withOutletLock(outlet, async () => {
+    const v = await Vendor.findOne({ outlet, id: String(p.vendor || ''), gone: false, limit: { $gt: 0 } }).lean();
+    if (!v) return { ok: false, error: 'no_vendor' };
+    const row = await Record.findOne({ outlet, kind: 'expenses', id: String(p.id || ''), day: { $gte: v.since }, 'data.s': { $in: v.items }, 'data.deleted': { $ne: true } }).lean();
+    if (!row) return { ok: false, error: 'no_delivery' };
+    const e = withCost(row.data, amount, Math.max(Date.now(), Number(row.data.u || 0) + 1));
+    if (typeof p.till === 'boolean') e.till = p.till;
+    const { mine } = await writeExpenses(outlet, [e], account || device.account || '');
+    return mine.length ? { ok: true } : { ok: false, error: 'bad_request' };
+  });
+};
 
 const readCredit = async (p, outlet, id) => {
   const limit = r2(Number(p.limit) || 0);
@@ -289,4 +364,4 @@ const removePayment = async (p = {}) => {
   return { ok: true };
 };
 
-module.exports = { list, history, due, creditItems, saveVendor, removeVendor, savePayment, removePayment };
+module.exports = { list, history, due, creditItems, priceArrivals, saveRate, priceDelivery, saveVendor, removeVendor, savePayment, removePayment };

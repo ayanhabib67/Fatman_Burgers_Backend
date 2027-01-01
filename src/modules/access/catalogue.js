@@ -89,9 +89,9 @@ const DEPARTMENTS = [
       ], 'Credit'),
       page('advance', 'Advances', 'Advances and Sheraz, month by month', [a('remove', 'Remove a wrong entry')]),
       page('vendors', 'Vendors', 'Vendors, what each was paid and for which days', [
-        a('edit', 'Add and edit vendors'),
+        a('edit', 'Add and edit vendors, set their rates'),
         a('pay', 'Enter payments'),
-        a('change', 'Correct and remove payments'),
+        a('change', 'Correct and remove payments, price deliveries'),
       ]),
       page('days', 'Close day', 'Day closes and waiter sign-off', [
         a('close', 'Close the day'),
