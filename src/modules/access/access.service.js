@@ -265,6 +265,7 @@ const setPins = async (actor, on) => {
     }
   }
   await setSetting(pinKey(OUTLET), { pinsOff: !on, by: nameOf(actor), at: Date.now() });
+  await require('../activity/record').save({ account: String(actor._id), name: nameOf(actor), area: 'access', text: `Switched the Counter and Waiter PINs ${on ? 'on' : 'off'}`, bad: !on });
   return { pinsOn: on };
 };
 

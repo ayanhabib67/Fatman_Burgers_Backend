@@ -4,6 +4,7 @@ const Shift = require('../models/Shift');
 const AppError = require('../../../shared/errors/AppError');
 const { nextEmployeeNumber, getSettings } = require('./settings.service');
 const { writeAudit, listAudit } = require('./audit.service');
+const { diff } = require('../../activity/tillWords');
 const {
   toLocalDateString,
   isOnProbation,
@@ -276,6 +277,23 @@ const createEmployee = async (actor, payload) => {
   }
 };
 
+/* what the Activity page shows of a changed person, before and after (1 Jan 2027) */
+const DETAILS = [
+  ['Name', 'displayName'], ['Job', 'designation'], ['Department', 'department'], ['Phone', 'phone'], ['Gender', 'gender'],
+  ['CNIC', 'cnic'], ['Date of birth', 'dateOfBirth'], ['Joined', 'joiningDate'], ['Probation ended', 'probationEndedOn'],
+  ['Machine ID', 'zkUserPin'], ['Duty', 'duty'], ['Weekly roster', 'roster'], ['Leave in a year', 'leaveEntitlement'],
+  ['Leave left', 'leaveRemaining'], ['Photo', 'photoUrl'],
+].map(([label, key]) => [label, (d) => d[key], key === 'photoUrl' || key === 'roster' ? () => 'changed' : undefined]);
+const detailsOf = async (employee) => {
+  const e = employee.toObject({ depopulate: true });
+  return {
+    ...e,
+    department: e.department ? (await Department.findById(e.department).select('name').lean())?.name : '',
+    duty: `${e.dutyStart} to ${e.dutyEnd}`,
+    roster: JSON.stringify((e.weeklyRoster || []).map(({ _id, ...day }) => day)),
+  };
+};
+
 const updateEmployee = async (actor, id, payload) => {
   assertAdmin(actor);
   const settings = await getSettings();
@@ -284,6 +302,7 @@ const updateEmployee = async (actor, id, payload) => {
 
   const today = toLocalDateString(new Date(), settings.timezone);
   const changes = [];
+  const before = await detailsOf(employee);
 
   const setStr = (field, value) => {
     if (value === undefined) return;
@@ -429,7 +448,7 @@ const updateEmployee = async (actor, id, payload) => {
     actor,
     action: 'edit',
     summary: `Updated ${employee.displayName}: ${changes.join(', ') || 'no field changes'}`,
-    meta: { changes },
+    meta: { changes, details: diff(before, await detailsOf(employee), DETAILS) },
   });
 
   return publicEmployee(await employee.populate(['department', 'shift']), settings);

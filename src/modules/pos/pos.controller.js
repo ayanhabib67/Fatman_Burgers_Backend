@@ -10,6 +10,7 @@ const uploadService = require('./services/upload.service');
 const gasService = require('./services/gas.service');
 const reviewService = require('./services/review.service');
 const reportService = require('./services/report.service');
+const { watchTill, tillDid } = require('../activity/record');
 
 const payload = (req) => {
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'p')) {
@@ -52,6 +53,7 @@ const tillMenu = async (p) => {
 const seedMenu = asyncHandler(async (req, res) => {
   const p = payload(req);
   if ((await deviceFor(p))?.role !== 'owner') return refuse(res, 401, 'auth', 'Sign in as the owner first');
+  await watchTill(res, 'menu_seed', p, () => deviceFor(p));
   const data = await menuService.seedOutlet(p.outlet || req.query.outlet || 'fatman', {
     force: Boolean(p.force || req.query.force === 'true'),
   });
@@ -62,6 +64,7 @@ const upsertMenuItem = asyncHandler(async (req, res) => {
   const p = payload(req);
   const device = await deviceFor(p);
   if (device?.role !== 'owner' || !device.can('pos.deals.edit')) return refuse(res, 401, 'auth', 'Sign in as the owner first');
+  await watchTill(res, 'menu_upsert', p, () => device);
   const item = await menuService.upsertItem(p.outlet || req.query.outlet || 'fatman', p);
   return rpcOk(res, { ok: true, item });
 });
@@ -115,6 +118,8 @@ const rpcDispatch = asyncHandler(async (req, res) => {
     const device = await deviceFor(p);
     if (device && !device.can(...NEEDS[fn](p))) return rpcOk(res, { ok: false, error: 'not_allowed' });
   }
+
+  await watchTill(res, fn, p || {}, () => deviceFor(p));
 
   switch (fn) {
     case 'pos_ping':
@@ -208,6 +213,8 @@ const deleteImage = asyncHandler(async (req, res) => {
 const salesReport = asyncHandler(async (req, res) => {
   const out = await reportService.salesReport(payload(req) || {});
   if (!out.ok) return rpcOk(res, out);
+  const p = payload(req);
+  await tillDid(await deviceFor(p), { area: 'money', text: `Downloaded the sales report, ${p.from} to ${p.to} (${p.format === 'pdf' ? 'PDF' : 'Excel'})` });
   res.set({
     'Content-Type': out.type,
     'Content-Disposition': `attachment; filename="${out.name}"`,

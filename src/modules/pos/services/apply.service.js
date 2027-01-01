@@ -67,7 +67,7 @@ const tillCreditRefuses = (raw, current) => {
  * Waiter tablets are held to waiterRefuses. `can` is given for someone signed in with their own email:
  * then every change is also checked against their permissions (access/posRules).
  */
-const applyChanges = async ({ changes, label, role, outlet, staff = '', can = null }) => {
+const applyChanges = async ({ changes, label, role, outlet, staff = '', can = null, account = '' }) => {
   const mine = [];
   const back = [];
   const rejected = [];
@@ -140,6 +140,7 @@ const applyChanges = async ({ changes, label, role, outlet, staff = '', can = nu
         outlet,
         device: label,
         role,
+        account,
         kind,
         id,
         u,

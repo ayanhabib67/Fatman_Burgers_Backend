@@ -76,6 +76,7 @@ const sync = async (p = {}) => {
       outlet: device.outlet,
       staff: device.staffName,
       can: device.rights ? device.can : null,
+      account: device.account || '',
     });
     /* the PINs were switched off: what this till still held is in, and its sign-in ends here */
     if (device.ended) return { ok: false, error: 'auth', why: 'pins_off' };

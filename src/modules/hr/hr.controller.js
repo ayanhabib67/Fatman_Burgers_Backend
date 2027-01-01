@@ -21,6 +21,7 @@ const { attendanceMonthForDate, attendanceMonthRange } = require('./utils/time')
 
 const login = asyncHandler(async (req, res) => {
   const data = await authService.login(req.body || {});
+  await require('../activity/record').signedIn({ id: data.user._id, name: data.user.displayName });
   return ApiResponse.success(res, data, 'Logged in');
 });
 
